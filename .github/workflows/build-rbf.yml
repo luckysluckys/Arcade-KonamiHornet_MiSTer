@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Cloud FPGA build workflow for MiSTer DE10-nano (Quartus Prime Lite 17.0.2)
+# Author: ΠΑΥΛΙΔΗΣ ΑΠΟΣΤΟΛΟΣ
+name: Build MiSTer RBF (Quartus 17.0.2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Quartus Fitter Seed'
+        required: false
+        default: '9'
+  push:
+    branches:
+      - nbapbp-support
+    paths:
+      - 'KonamiHornet.sv'
+      - 'KonamiHornet.qsf'
+      - 'files.qip'
+      - 'rtl/**'
+      - 'releases/**'
+      - '.github/workflows/build-rbf.yml'
+
+jobs:
+  build-rbf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: theypsilon/quartus-lite-c5:17.0.2.docker0
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Quartus tools
+        id: qbin
+        run: |
+          QBIN=""
+          for d in /opt/intelFPGA_lite/17.0/quartus/bin /opt/intelFPGA_lite/quartus/bin /opt/altera/17.0/quartus/bin /usr/local/bin; do
+            if [ -x "$d/quartus_sh" ]; then QBIN="$d"; break; fi
+          done
+          if [ -z "$QBIN" ]; then QBIN="$(dirname "$(which quartus_sh)")"; fi
+          echo "Using Quartus at: $QBIN"
+          echo "QBIN=$QBIN" >> "$GITHUB_ENV"
+
+      - name: Set Fitter Seed
+        run: |
+          SEED="${{ github.event.inputs.seed || '9' }}"
+          sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${SEED}/" KonamiHornet.qsf
+          echo "Fitter SEED set to ${SEED}"
+
+      - name: Compile KonamiHornet for DE10-nano
+        run: |
+          mkdir -p output_files
+          "$QBIN/quartus_sh" -t sys/build_id.tcl x KonamiHornet KonamiHornet
+          "$QBIN/quartus_sh" --flow compile KonamiHornet -c KonamiHornet 2>&1 | tee output_files/build.log
+
+      - name: Report Resource Usage and Timing
+        if: always()
+        run: |
+          echo "### Resource Usage" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "Logic utilization|Total registers|Total block memory bits|Total RAM Blocks|Total DSP Blocks|Total pins|Total PLLs" \
+            output_files/KonamiHornet.fit.summary >> "$GITHUB_STEP_SUMMARY" || echo "No fit.summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          echo "### Timing (STA Summary)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat output_files/KonamiHornet.sta.summary >> "$GITHUB_STEP_SUMMARY" || echo "No sta.summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package RBF and MRA
+        if: success()
+        run: |
+          DATE="$(date -u +%Y%m%d)"
+          mkdir -p dist/_Arcade/cores dist/reports
+          cp output_files/KonamiHornet.rbf "dist/_Arcade/cores/KonamiHornet_${DATE}.rbf"
+          cp "releases/NBA Play By Play (ver UAB).mra" dist/_Arcade/
+          cp "releases/Gradius IV Fukkatsu (ver JAC).mra" dist/_Arcade/
+          cp output_files/KonamiHornet.fit.summary dist/reports/ || true
+          cp output_files/KonamiHornet.sta.summary dist/reports/ || true
+          ls -lh dist/_Arcade/cores/ dist/_Arcade/
+
+      - name: Upload MiSTer RBF & MRA Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KonamiHornet-NBAPBP-MiSTer
+          path: dist/
+          retention-days: 30

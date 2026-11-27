@@ -12,7 +12,8 @@ module hornet_dpram #(
     parameter int DW = 32,              // a multiple of 8
     parameter bit WORD = 0,             // whole-word writes only (a_be/b_be all or none): no byte
                                         // enables, so that the x5 block widths are open to the fitter
-    parameter int MAXD = 0              // the block depth to slice by (altsyncram maximum_depth), 0: any
+    parameter int MAXD = 0,             // the block depth to slice by (altsyncram maximum_depth), 0: any
+    parameter int WORDS = 1 << AW       // actual depth (<= 1 << AW), e.g. 24576 for 24K words
 ) (
     input  logic            clk,
     input  logic [AW-1:0]   a_addr,
@@ -26,7 +27,7 @@ module hornet_dpram #(
 );
 
 `ifndef ALTERA_RESERVED_QIS
-    logic [DW-1:0] mem [1 << AW];
+    logic [DW-1:0] mem [WORDS];
 
     always_ff @(posedge clk) begin
         for (int k = 0; k < DW / 8; k++)
@@ -44,8 +45,8 @@ module hornet_dpram #(
         .ram_block_type("M10K"),
         .intended_device_family("Cyclone V"),
         .lpm_type("altsyncram"),
-        .numwords_a(1 << AW), .widthad_a(AW), .width_a(DW),
-        .numwords_b(1 << AW), .widthad_b(AW), .width_b(DW),
+        .numwords_a(WORDS), .widthad_a(AW), .width_a(DW),
+        .numwords_b(WORDS), .widthad_b(AW), .width_b(DW),
         .width_byteena_a(WORD ? 1 : DW / 8), .width_byteena_b(WORD ? 1 : DW / 8), .byte_size(8),
         .maximum_depth(MAXD),
         .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),

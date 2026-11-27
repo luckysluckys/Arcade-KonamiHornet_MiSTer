@@ -173,6 +173,7 @@ wire reset = hps_rst_q[1] | status[0] | buttons[1];
 ///////////////////////   DOWNLOAD   /////////////////////////////
 
 wire rom_dl = ioctl_download && ioctl_index == 16'd0;
+wire eep_dl = ioctl_download && ioctl_index == 16'd1;
 wire nv_dl  = ioctl_download && ioctl_index == 16'd4;
 
 // Fast loading: an index-0 download that delivers no bytes put the image in DDR3 at 0x30000000
@@ -229,13 +230,14 @@ always @(posedge clk_sys) begin
 	if (sys_reset) cht_n <= 5'd0;
 end
 
-// the image's bytes: ROM halfwords to the SDRAM, the M48T58 bytes to the board
+// the image's bytes: ROM halfwords to the SDRAM, the M48T58 and X76F041 bytes to the board
 reg  [7:0]  dl_hi;                      // the halfword's even byte
 reg         d_we;
 reg  [25:0] d_addr;
 reg  [15:0] d_din;
 wire        d_ready;
 reg         ld_we;
+reg   [3:0] ld_sel;
 reg  [16:0] ld_addr;
 reg  [31:0] ld_data;
 
@@ -250,13 +252,16 @@ wire [26:0] dl_a = dl_map(img_addr);
 always @(posedge clk_sys) begin
 	ld_we <= 1'b0;
 	if (d_we && d_ready) d_we <= 1'b0;
+	if (eep_dl && ioctl_wr && ioctl_addr < 27'd548) begin
+		ld_we <= 1'b1; ld_sel <= 4'd10; ld_addr <= {7'h0, ioctl_addr[9:0]}; ld_data <= {24'h0, ioctl_dout};
+	end
 	if (nv_dl && ioctl_wr && !ioctl_addr[26:13]) begin
-		ld_we <= 1'b1; ld_addr <= {4'h0, ioctl_addr[12:0]}; ld_data <= {24'h0, ioctl_dout};
+		ld_we <= 1'b1; ld_sel <= 4'd2; ld_addr <= {4'h0, ioctl_addr[12:0]}; ld_data <= {24'h0, ioctl_dout};
 	end
 	if (img_dl && img_wr) begin
 		if (img_addr >= 27'h1C00000 && img_addr < 27'h1C02000) begin
 			if (!(ldr_active && nv_seen)) ld_we <= 1'b1;
-			ld_addr <= {4'h0, img_addr[12:0]}; ld_data <= {24'h0, img_dout};
+			ld_sel <= 4'd2; ld_addr <= {4'h0, img_addr[12:0]}; ld_data <= {24'h0, img_dout};
 		end else if (img_addr >= 27'h1C00000) ;             // the sound board's ROMs: the HPS reads them
 		else if (!img_addr[0]) dl_hi <= img_dout;
 		else begin
@@ -272,7 +277,7 @@ assign ioctl_wait = d_we;
 // ... and stays in reset until the DDR3 port has finished what the board started (a transaction
 // cut short there hangs the HPS port: hornet_ddr3 drain)
 reg board_reset = 1'b1;
-always @(posedge clk_sys) board_reset <= reset || rom_dl || nv_dl || sys_reset || ldr_due || ldr_start || ldr_active
+always @(posedge clk_sys) board_reset <= reset || rom_dl || eep_dl || nv_dl || sys_reset || ldr_due || ldr_start || ldr_active
                                          || (board_reset && !ddr_idle);
 // the M48T58's clock takes the host's time as the board leaves reset (MAME: once, at start)
 reg board_reset_q = 1'b1;
@@ -420,7 +425,7 @@ hornet_board board (
 	.vblank(vblank), .vpos(), .v_displayed(v_displayed), .v_base0(v_base0), .v_base1(),
 	.ev_swapcmd(ev_swapcmd), .ev_v_write(ev_v_write), .ev_v_wait(ev_v_wait), .v_dbg(v_dbg),
 	.v_ring_off, .v_ring_bad,
-	.run(!board_reset), .ld_we, .ld_sel(4'd2), .ld_addr, .ld_data,
+	.run(!board_reset), .ld_we, .ld_sel, .ld_addr, .ld_data,
 	.ld_v_we(1'b0), .ld_v_addr(22'h0), .ld_v_data(32'h0), .ld_v_busy(),
 	.ppc_dbg_exec(ppc_exec), .ppc_dbg_pc(ppc_pc), .ppc_dbg_sel(6'd0), .ppc_dbg_val(),
 	.ppc_dbg_we(1'b0), .ppc_dbg_wsel(6'd0), .ppc_dbg_wdata(32'h0),

@@ -15,6 +15,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_dpram2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_cdc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_icache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_rtc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_x76f041.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_video.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/hornet_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/sdram/sdram.sv

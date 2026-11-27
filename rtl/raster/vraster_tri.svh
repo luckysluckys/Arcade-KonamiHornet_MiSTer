@@ -499,9 +499,9 @@ logic [PW-1:0] par_q;
 logic [47:0] wrow_q;
 logic [SB-1:0] px_nx, wr_nx;
 logic [20:0] rd_crw, rd_zrw;
-hornet_sdpram #(.AW(SB), .DW(PW)) u_par (.clk, .a_addr(rd_set), .a_be({(PW / 8){sd_take}}),
+hornet_sdpram #(.AW(SB), .DW(PW), .RAM_TYPE("MLAB")) u_par (.clk, .a_addr(rd_set), .a_be({(PW / 8){sd_take}}),
     .a_wdata(PW'({sd_scry, sd_a, sd_w, sd_s, sd_t})), .b_addr(px_nx), .b_rdata(par_q));
-hornet_sdpram #(.AW(SB), .DW(48)) u_wrow (.clk, .a_addr(rd_set), .a_be({6{sd_take}}),
+hornet_sdpram #(.AW(SB), .DW(48), .RAM_TYPE("MLAB")) u_wrow (.clk, .a_addr(rd_set), .a_be({6{sd_take}}),
     .a_wdata(48'({sd_crow, sd_zrow})), .b_addr(wr_nx), .b_rdata(wrow_q));
 always_ff @(posedge clk) if (sd_take) begin rd_crw <= sd_crow; rd_zrw <= sd_zrow; end
 wire [20:0] wr_crw = wrow_q[41:21], wr_zrw = wrow_q[20:0];
@@ -606,7 +606,7 @@ assign io_memFbColorRead_writeData = 32'h0;
 // about 22 bits; s32(i * 256 / W) = (|i| >> 8) y >> (71 - lz) with the signs (MAME: doubles;
 // docs/HACKS.md).
 
-localparam int TCB = 5;                                // texture cache slot bits a coordinate
+localparam int TCB = 4;                                // texture cache slot bits a coordinate (256 tiles)
 localparam int TSW = 2 * TCB;
 
 logic        stall;                                    // a cache fill is under way
@@ -919,11 +919,11 @@ always_comb begin
     dk = ms_s[7:2] - cf_s[7:2];
     m_in = ms_t[7:2] == cf_t[7:2] && {2'b00, dk} < {2'b00, cf_kn};
 end
-// two runs share a slot: the same tile row's slots (t[6:2]) with their columns (s[6:2], mod 32) overlapping
+// two runs share a slot: the same tile row's slots (t[TCB+1:2]) with their columns overlapping
 always_comb begin
-    logic [4:0] d;
+    logic [TCB-1:0] d;
     d = n_s[TCB+1:2] - cf_s[TCB+1:2];
-    n_conf = n_t[TCB+1:2] == cf_t[TCB+1:2] && ({1'b0, d} < {2'b00, cf_kn} || {1'b0, 5'(-d)} < {2'b00, n_kn});
+    n_conf = n_t[TCB+1:2] == cf_t[TCB+1:2] && ({1'b0, d} < (TCB + 1)'(cf_kn) || {1'b0, TCB'(-d)} < (TCB + 1)'(n_kn));
 end
 // s along the pipeline at the miss: the next pixel's (q10) against the missing one's
 wire [7:0]   s_step = tap_s(tc10, 0) - tap_s(tc11, 0);

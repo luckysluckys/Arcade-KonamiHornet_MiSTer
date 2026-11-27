@@ -14,7 +14,7 @@
 module vraster #(
     parameter logic [31:0] FB_BASE  = 32'h3F40_0000,    // De10AddressMap: 12 MB below 1 GB
     parameter logic [31:0] TEX_BASE = 32'h3F80_0000,    // FB_BASE + 4 MB
-    parameter int          FIFO_AW  = 9,
+    parameter int          FIFO_AW  = 8,
     parameter logic [31:0] RING_BASE = 32'h3F70_0000,  // FB_BASE + 3 MB: above MAME's 2 MB frame buffer
     parameter int          MRING_AW = 16,              // 64K entries, 8 bytes each
     parameter              RECIP_HEX = "rtl/raster/vraster_recip.hex"   // reciprocal seed ROM

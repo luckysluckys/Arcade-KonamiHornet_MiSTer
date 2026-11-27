@@ -35,7 +35,8 @@ module sharc2_core #(
     parameter bit DMA_PACK = 1,         // DMA packing (PMODE); 0: none (DTYPE's 48-bit words stay)
     parameter bit SUBSET = 0,           // gradius4's subset: no type 1 (dual access) and the compute
                                         // operations of sharc2_pkg comp_unsup left out; `unsup` flags one
-    parameter bit ONE_FADD = 0          // one float adder: a dual FADD/FSUB takes a clock more in X
+    parameter bit ONE_FADD = 0,         // one float adder: a dual FADD/FSUB takes a clock more in X
+    parameter bit DM_FOLD = 0           // fold 0x6000-0x6FFF into 0x0800-0x17FF for 24K DM (nbapbp + gradius4)
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -244,10 +245,18 @@ logic [14:0] dma_a_c, dma_a_q, dmb_a_c, dmb_a_q;
 logic        dma_we_c, dmb_we_c;
 logic [31:0] dma_wd_c, dmb_wd_c, dm_qa, dm_qb;
 localparam int DMAW = $clog2(DM_WORDS);
-hornet_dpram #(.AW(DMAW), .DW(32), .WORD(1), .MAXD(2048)) u_dm (   // x5 slices: 112 M10K at 32K, not 128
+localparam int DM_LIMIT = DM_FOLD ? 28672 : DM_WORDS;
+function automatic logic [DMAW-1:0] dm_map(input logic [14:0] a);
+    if (DM_FOLD && a >= 15'h6000 && a < 15'h7000) dm_map = DMAW'(a - 15'h5800);
+    else if (a < 15'(DM_WORDS))                   dm_map = a[DMAW-1:0];
+    else                                          dm_map = '0;
+endfunction
+wire dma_in_range = (32'(dma_a_c) < DM_LIMIT);
+wire dmb_in_range = (32'(dmb_a_c) < DM_LIMIT);
+hornet_dpram #(.AW(DMAW), .DW(32), .WORD(1), .MAXD(2048), .WORDS(DM_WORDS)) u_dm (   // x5 slices: 84 M10K at 24K, 112 at 32K
     .clk,
-    .a_addr(dma_a_c[DMAW-1:0]), .a_be({4{dma_we_c}}), .a_wdata(dma_wd_c), .a_rdata(dm_qa),
-    .b_addr(dmb_a_c[DMAW-1:0]), .b_be({4{dmb_we_c}}), .b_wdata(dmb_wd_c), .b_rdata(dm_qb)
+    .a_addr(dm_map(dma_a_c)), .a_be({4{dma_we_c && dma_in_range}}), .a_wdata(dma_wd_c), .a_rdata(dm_qa),
+    .b_addr(dm_map(dmb_a_c)), .b_be({4{dmb_we_c && dmb_in_range}}), .b_wdata(dmb_wd_c), .b_rdata(dm_qb)
 );
 always_ff @(posedge clk) begin dma_a_q <= dma_a_c; dmb_a_q <= dmb_a_c; end
 
@@ -267,10 +276,10 @@ always_ff @(posedge clk)
 // simulation: an access past the block as built
 // synthesis translate_off
 always_ff @(posedge clk)
-    if (DM_WORDS < 32768 && ce && run && !booting && !dbg_dm_we &&
-        ((dma_a_c != dma_a_q || dma_we_c) && 32'(dma_a_c) >= DM_WORDS ||
-         (dmb_a_c != dmb_a_q || dmb_we_c) && 32'(dmb_a_c) >= DM_WORDS))
-        $error("SHARC: data memory access at %05X, past the %0d words built", 32'h28000 + 32'(dma_a_c >= DM_WORDS ? dma_a_c : dmb_a_c), DM_WORDS);
+    if (DM_LIMIT < 32768 && ce && run && !booting && !dbg_dm_we &&
+        ((dma_a_c != dma_a_q || dma_we_c) && 32'(dma_a_c) >= DM_LIMIT ||
+         (!ld_rd || ld_go) && (dmb_a_c != dmb_a_q || dmb_we_c) && 32'(dmb_a_c) >= DM_LIMIT))
+        $error("SHARC: data memory access at %05X, past the %0d words built", 32'h28000 + 32'(32'(dma_a_c) >= DM_LIMIT ? dma_a_c : dmb_a_c), DM_LIMIT);
 // synthesis translate_on
 
 // ------------------------------------------------------------------------------------------
@@ -1380,7 +1389,7 @@ always_comb begin
     // port B reads el_lo for any load of these forms (a read outside block 1 is not used); only
     // whether X takes it depends on the whole address
     ld_rd = d_valid && el_c && !serial && !(x_valid && (x_dmw || x_pb)) && !e_portb_do;
-    ld_go = d_go && ld_rd && el_a >= 32'h28000 && el_a < 32'h28000 + DM_WORDS;
+    ld_go = d_go && ld_rd && el_a >= 32'h28000 && el_a < 32'h28000 + DM_LIMIT;
 end
 // the early load's data, and whether R[r] takes it at this edge (its instruction commits now; it
 // beats X's other results for r, as the load is applied after the compute)
@@ -1404,7 +1413,7 @@ always_comb begin
     dma_a_c = dma_a_q; dma_we_c = 1'b0; dma_wd_c = 32'h0;
     dmb_a_c = dmb_a_q; dmb_we_c = 1'b0; dmb_wd_c = 32'h0;
     pm_we = 1'b0; pm_wa = 15'h0; pm_wd = 48'h0;
-    if (dbg_dm_we) begin dma_a_c = dbg_dm_addr; dma_we_c = 32'(dbg_dm_addr) < DM_WORDS; dma_wd_c = dbg_dm_wdata; end
+    if (dbg_dm_we) begin dma_a_c = dbg_dm_addr; dma_we_c = 32'(dbg_dm_addr) < DM_LIMIT; dma_wd_c = dbg_dm_wdata; end
     else if (ce) begin
         if (x_hcommit && x_fast && c.n != 0) begin
             dma_a_c = 15'(c.a[0].addr - 32'h28000);

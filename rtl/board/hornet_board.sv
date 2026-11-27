@@ -254,25 +254,31 @@ hornet_dpram2 #(.AW(15), .DW(32)) u_shram (
     .b_wdata({shs_wdata, shs_wdata}), .b_rdata(shs_q)
 );
 
-// K037122 SRAM: tilemap and palette, 32K words; port B is the video's. Built as its first three
-// quarters (8K words each): gradius4 keeps the palette at 0 and the tilemap at 0x2000-0x5FFF
-// (control bit 2 clear) and writes only zeros to the fourth, which reads as 0 here (HACKS.md)
+// K037122 SRAM: tilemap and palette, 32K words; port B is the video's. Built as three 8K-word
+// quarters (96 M10K): when k037122 reg 0x34 bit 2 is clear (gradius4) quarters 0, 1, 2 are active
+// (palette at 0x0000, tilemap at 0x2000-0x5FFF); when set (nbapbp) quarters 0, 1, 3 are active
+// (tilemap at 0x0000-0x3FFF, palette at 0x6000-0x7FFF) and quarter 2 is unused. Bank 2 serves
+// quarter 2 or 3 according to that bit (0 extra M10K).
 logic [14:0] ks_addr, kv_addr;
 logic [31:0] ks_q, kv_q, ks_wdata;
 logic [3:0]  ks_we;
 logic [31:0] ks_qb [3], kv_qb [3];
 logic [1:0]  ks_qs, kv_qs;         // the quarter each read is from
+wire         ks_hi_q3 = k037122_reg[13][2];
+wire [1:0]   ks_b2_q  = ks_hi_q3 ? 2'd3 : 2'd2;
+wire [1:0]   ks_un_q  = ks_hi_q3 ? 2'd2 : 2'd3;
 genvar gk;
 generate for (gk = 0; gk < 3; gk++) begin : g_ksram
+    wire [1:0] q_match = (gk == 2) ? ks_b2_q : 2'(gk);
     hornet_dpram #(.AW(13), .DW(32)) u_ksram (
         .clk,
-        .a_addr(ks_addr[12:0]), .a_be(ks_addr[14:13] == 2'(gk) ? ks_we : 4'b0), .a_wdata(ks_wdata), .a_rdata(ks_qb[gk]),
+        .a_addr(ks_addr[12:0]), .a_be(ks_addr[14:13] == q_match ? ks_we : 4'b0), .a_wdata(ks_wdata), .a_rdata(ks_qb[gk]),
         .b_addr(kv_addr[12:0]), .b_be(4'b0), .b_wdata(32'h0), .b_rdata(kv_qb[gk])
     );
 end endgenerate
 always_ff @(posedge clk) begin ks_qs <= ks_addr[14:13]; kv_qs <= kv_addr[14:13]; end
-assign ks_q = (ks_qs == 2'd3) ? 32'h0 : ks_qb[ks_qs];
-assign kv_q = (kv_qs == 2'd3) ? 32'h0 : kv_qb[kv_qs];
+assign ks_q = (ks_qs == ks_un_q) ? 32'h0 : ks_qb[(ks_qs == ks_b2_q) ? 2'd2 : ks_qs];
+assign kv_q = (kv_qs == ks_un_q) ? 32'h0 : kv_qb[(kv_qs == ks_b2_q) ? 2'd2 : kv_qs];
 
 // M48T58: 8 KB, 4 bytes a PPC word (MAME's 8-bit handlers on the 32-bit bus: a word access
 // is 4 consecutive bytes, byte 0 in bits 31:24)
@@ -391,6 +397,24 @@ hornet_icache u_icache (
 function automatic logic [1:0] lane(input logic [3:0] be);
     lane = be[3] ? 2'd0 : be[2] ? 2'd1 : be[1] ? 2'd2 : 2'd3;
 endfunction
+
+// X76F041 security EEPROM (548 bytes, loaded via ld_sel == 4'd10)
+wire       x76_sda;
+wire [7:0] sysw_byte = d_wdata[8 * (3 - lane(d_be)) +: 8];
+wire       sysw_en   = run && d_req && d_we && !d_pa[23] && d_sysw;
+hornet_x76f041 u_x76 (
+    .clk, .reset,
+    .cs_we(sysw_en && {d_addr[15:2], lane(d_be)} == 16'd3),
+    .cs_in(sysw_byte[6]),
+    .io_we(sysw_en && {d_addr[15:2], lane(d_be)} == 16'd4),
+    .rst_in(sysw_byte[2]),
+    .sda_in(sysw_byte[1]),
+    .scl_in(sysw_byte[0]),
+    .sda_out(x76_sda),
+    .ld_we(!run && ld_we && ld_sel == 4'd10),
+    .ld_addr(ld_addr[9:0]),
+    .ld_data(ld_data[7:0])
+);
 
 // ------------------------------------------------------------------------------------------
 // Cheats: once a frame, each code's byte written through port A (lowest priority), OR-ed into the
@@ -542,7 +566,7 @@ always_ff @(posedge clk) begin
                     16'd0: r = in0;
                     16'd1: r = in1;
                     16'd2: r = in2;
-                    16'd3: r = in3;
+                    16'd3: r = (in3 & 8'hF7) | {4'b0, x76_sda, 3'b0};
                     16'd4: r = dsw;
                     default: r = 8'h0;
                     endcase
@@ -624,7 +648,7 @@ hornet_pulse u_sboot (.clk_a(clk), .a(ev_dsp_reset), .clk_b(clk_dsp), .b(dsp_boo
 hornet_pulse u_sirq0 (.clk_a(clk), .a(dsp_irq_assert[0]), .clk_b(clk_dsp), .b(dsp_irq[0]));
 hornet_pulse u_sirq1 (.clk_a(clk), .a(dsp_irq_assert[1]), .clk_b(clk_dsp), .b(dsp_irq[1]));
 
-sharc2_core #(.DM_WORDS(16384), .DMA_LOCK(0), .DMA_PACK(0), .SUBSET(1), .ONE_FADD(1)) dsp (  // docs/HACKS.md
+sharc2_core #(.DM_WORDS(24576), .DM_FOLD(1), .DMA_LOCK(0), .DMA_PACK(1), .SUBSET(1), .ONE_FADD(1)) dsp (  // nbapbp + gradius4
     .clk(clk_dsp), .reset(dsp_reset), .ce(dsp_ce), .boot(dsp_boot), .serial(1'b0),
     .ext_req(dx_req), .ext_we(dx_we), .ext_addr(dx_addr), .ext_wdata(dx_wdata),
     .ext_ack(dx_ack), .ext_rdata(dx_rdata), .ext_post(dx_post),

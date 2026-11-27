@@ -6,7 +6,8 @@
 
 module hornet_sdpram #(
     parameter int AW = 7,
-    parameter int DW = 64               // a multiple of 8
+    parameter int DW = 64,              // a multiple of 8
+    parameter string RAM_TYPE = "M10K"
 ) (
     input  logic            clk,
     input  logic [AW-1:0]   a_addr,
@@ -26,7 +27,7 @@ module hornet_sdpram #(
 `else
     altsyncram #(
         .operation_mode("DUAL_PORT"),
-        .ram_block_type("M10K"),
+        .ram_block_type(RAM_TYPE),
         .intended_device_family("Cyclone V"),
         .lpm_type("altsyncram"),
         .numwords_a(1 << AW), .widthad_a(AW), .width_a(DW),

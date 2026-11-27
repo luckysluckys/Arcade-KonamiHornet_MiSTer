@@ -1,0 +1,404 @@
+<misterromdescription>
+    <name>NBA Play By Play (ver UAB)</name>
+    <setname>nbapbp</setname>
+    <rbf>KonamiHornet</rbf>
+    <mameversion>0289</mameversion>
+    <year>1998</year>
+    <manufacturer>Konami</manufacturer>
+    <category>Sports</category>
+    <rotation>horizontal</rotation>
+    <!-- 2-Player JAMMA mode supported (with X76F041 security EEPROM on index 1).
+         Author / Contributor: ΠΑΥΛΙΔΗΣ ΑΠΟΣΤΟΛΟΣ -->
+
+    <!-- KonamiHornet.sv's download: program ROM 4 MB (the 2 MB ROM twice, as MAME's region),
+         data ROM 8 MB, CG ROM 16 MB, M48T58 8 KB; then the sound board's 68000 program (512 KB)
+         and samples (16 MB) as stored, which the HPS's sound server reads from DDR3 (the
+         fast load) -->
+    <rom index="0" zip="nbapbp.zip" md5="none" address="0x30000000">
+        <!-- program ROM: ROM_LOAD16_WORD_SWAP, reloaded -->
+        <interleave output="16">
+            <part name="778b01.27p" crc="8dca96b5" map="12"/>
+        </interleave>
+        <interleave output="16">
+            <part name="778b01.27p" crc="8dca96b5" map="12"/>
+        </interleave>
+        <!-- data ROM: ROM_LOAD32_WORD_SWAP, the first in bytes 0-1, the second in bytes 2-3 -->
+        <interleave output="32">
+            <part name="778a04.16t" crc="62c70132" map="0012"/>
+            <part name="778a05.14t" crc="03249803" map="1200"/>
+        </interleave>
+        <!-- CG ROM: ROM_LOAD32_WORD_SWAP pairs, the second at 8 MB -->
+        <interleave output="32">
+            <part name="778a13.24u" crc="47fda9cc" map="0012"/>
+            <part name="778a14.32u" crc="db0c278d" map="1200"/>
+        </interleave>
+        <interleave output="32">
+            <part name="778a15.24v" crc="d176ad0d" map="0012"/>
+            <part name="778a16.32v" crc="6c0f46ea" map="1200"/>
+        </interleave>
+        <!-- M48T58: initialized NVRAM image so first boot goes straight to the game. A saved .nvm replaces it -->
+        <part>
+            47 58 37 37 38 00 00 00 19 98 55 41 42 00 02 ce
+            00 14 00 03 00 04 04 00 00 00 00 00 00 01 01
+        </part>
+        <part repeat="0x20">00</part>
+        <part>
+            21 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2 b1
+            b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2 a1
+            a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92 91
+            90
+        </part>
+        <part repeat="0xb">00</part>
+        <part>
+            84 83 82 81 80
+        </part>
+        <part repeat="0x600">ff</part>
+        <part>
+            04 fe 77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a
+            69 68 67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a
+            59 58 57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a
+            49 48 47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a
+            39 38 37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a
+            29 28 27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a
+            19 18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a
+            09 08 07 06 05 04 03 02 01 ff fe fd fc fb fa f9
+            f8 f7 f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9
+            e8 e7 e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9
+            d8 d7 d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9
+            c8 c7 c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9
+            b8 b7 b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9
+            a8 a7 a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99
+            98 97 96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89
+            88 87 86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79
+            78 77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69
+            68 67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59
+            58 57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49
+            48 47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39
+            38 37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29
+            28 27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19
+            18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09
+            08 07 06 05 04 03 02 01 ff fe fd fc fb fa f9 f8
+            f7 f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8
+            e7 e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8
+            d7 d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8
+            c7 c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8
+            b7 b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8
+            a7 a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98
+            97 96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88
+            87 86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78
+            77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68
+            67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58
+            57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48
+            47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38
+            37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28
+            27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18
+            17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08
+            07 06 05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7
+            f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7
+            e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7
+            d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7
+            c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7
+            b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7
+            a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97
+            96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87
+            86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77
+            76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67
+            66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57
+            56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47
+            46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37
+            36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27
+            26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17
+            16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07
+            06 05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6
+            f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6
+            e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6
+            d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6
+            c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6
+            b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6
+            a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96
+            95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86
+            85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76
+            75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66
+            65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56
+            55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46
+            45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36
+            35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26
+            25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16
+            15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06
+            05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5
+            f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5
+            e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5
+            d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5
+            c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5
+            b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5
+            a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95
+            94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85
+            84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75
+            74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65
+            64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55
+            54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45
+            44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35
+            34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25
+            24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15
+            14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05
+            04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4
+            f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4
+            e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4
+            d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4
+            c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4
+            b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4
+            a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94
+            93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84
+            83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74
+            73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64
+            63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54
+            53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44
+            43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34
+            33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24
+            23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14
+            13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04
+            03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3
+            f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3
+            e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3
+            d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3
+            c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3
+            b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3
+            a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93
+            92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83
+            82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73
+            72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63
+            62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53
+            52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43
+            42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33
+            32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23
+            22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13
+            12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03
+            02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3 f2
+            f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3 e2
+            e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3 d2
+            d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3 c2
+            c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2
+            b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2
+            a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92
+            91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83 82
+            81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73 72
+            71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63 62
+            61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53 52
+            51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43 42
+            41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33 32
+            31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23 22
+            21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12
+            11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03 02
+            01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3 f2 f1
+            f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3 e2 e1
+            e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3 d2 d1
+            d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3 c2 c1
+            c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2 b1
+            b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2 a1
+            a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92 91
+            90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83 82 81
+            80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73 72 71
+            70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63 62 61
+            60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53 52 51
+            50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43 42 41
+            40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33 32 31
+            30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23 22 21
+            20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12 11
+            10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03 02 01
+            ff fe fd fc fb fa f9 f8 f7 f6 00 00 47 58 37 37
+            38 00 00 00 19 98 55 41 42 00 02 ce 00 14 00 03
+            00 04 04 00 00 00 00 00 00 01 01
+        </part>
+        <part repeat="0x20">00</part>
+        <part>
+            21 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2 b1
+            b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2 a1
+            a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92 91
+            90
+        </part>
+        <part repeat="0xb">00</part>
+        <part>
+            84 83 82 81 80
+        </part>
+        <part repeat="0x600">ff</part>
+        <part>
+            04 fe 77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a
+            69 68 67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a
+            59 58 57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a
+            49 48 47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a
+            39 38 37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a
+            29 28 27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a
+            19 18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a
+            09 08 07 06 05 04 03 02 01 ff fe fd fc fb fa f9
+            f8 f7 f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9
+            e8 e7 e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9
+            d8 d7 d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9
+            c8 c7 c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9
+            b8 b7 b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9
+            a8 a7 a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99
+            98 97 96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89
+            88 87 86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79
+            78 77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69
+            68 67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59
+            58 57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49
+            48 47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39
+            38 37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29
+            28 27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19
+            18 17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09
+            08 07 06 05 04 03 02 01 ff fe fd fc fb fa f9 f8
+            f7 f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8
+            e7 e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8
+            d7 d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8
+            c7 c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8
+            b7 b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8
+            a7 a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98
+            97 96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88
+            87 86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78
+            77 76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68
+            67 66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58
+            57 56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48
+            47 46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38
+            37 36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28
+            27 26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18
+            17 16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08
+            07 06 05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7
+            f6 f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7
+            e6 e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7
+            d6 d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7
+            c6 c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7
+            b6 b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7
+            a6 a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97
+            96 95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87
+            86 85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77
+            76 75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67
+            66 65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57
+            56 55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47
+            46 45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37
+            36 35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27
+            26 25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17
+            16 15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07
+            06 05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6
+            f5 f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6
+            e5 e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6
+            d5 d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6
+            c5 c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6
+            b5 b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6
+            a5 a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96
+            95 94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86
+            85 84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76
+            75 74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66
+            65 64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56
+            55 54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46
+            45 44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36
+            35 34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26
+            25 24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16
+            15 14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06
+            05 04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5
+            f4 f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5
+            e4 e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5
+            d4 d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5
+            c4 c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5
+            b4 b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5
+            a4 a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95
+            94 93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85
+            84 83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75
+            74 73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65
+            64 63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55
+            54 53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45
+            44 43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35
+            34 33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25
+            24 23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15
+            14 13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05
+            04 03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4
+            f3 f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4
+            e3 e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4
+            d3 d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4
+            c3 c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4
+            b3 b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4
+            a3 a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94
+            93 92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84
+            83 82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74
+            73 72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64
+            63 62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54
+            53 52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44
+            43 42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34
+            33 32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24
+            23 22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14
+            13 12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04
+            03 02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3
+            f2 f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3
+            e2 e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3
+            d2 d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3
+            c2 c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3
+            b2 b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3
+            a2 a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93
+            92 91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83
+            82 81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73
+            72 71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63
+            62 61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53
+            52 51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43
+            42 41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33
+            32 31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23
+            22 21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13
+            12 11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03
+            02 01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3 f2
+            f1 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3 e2
+            e1 e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3 d2
+            d1 d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3 c2
+            c1 c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2
+            b1 b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2
+            a1 a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92
+            91 90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83 82
+            81 80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73 72
+            71 70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63 62
+            61 60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53 52
+            51 50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43 42
+            41 40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33 32
+            31 30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23 22
+            21 20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12
+            11 10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03 02
+            01 ff fe fd fc fb fa f9 f8 f7 f6 f5 f4 f3 f2 f1
+            f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3 e2 e1
+            e0 df de dd dc db da d9 d8 d7 d6 d5 d4 d3 d2 d1
+            d0 cf ce cd cc cb ca c9 c8 c7 c6 c5 c4 c3 c2 c1
+            c0 bf be bd bc bb ba b9 b8 b7 b6 b5 b4 b3 b2 b1
+            b0 af ae ad ac ab aa a9 a8 a7 a6 a5 a4 a3 a2 a1
+            a0 9f 9e 9d 9c 9b 9a 99 98 97 96 95 94 93 92 91
+            90 8f 8e 8d 8c 8b 8a 89 88 87 86 85 84 83 82 81
+            80 7f 7e 7d 7c 7b 7a 79 78 77 76 75 74 73 72 71
+            70 6f 6e 6d 6c 6b 6a 69 68 67 66 65 64 63 62 61
+            60 5f 5e 5d 5c 5b 5a 59 58 57 56 55 54 53 52 51
+            50 4f 4e 4d 4c 4b 4a 49 48 47 46 45 44 43 42 41
+            40 3f 3e 3d 3c 3b 3a 39 38 37 36 35 34 33 32 31
+            30 2f 2e 2d 2c 2b 2a 29 28 27 26 25 24 23 22 21
+            20 1f 1e 1d 1c 1b 1a 19 18 17 16 15 14 13 12 11
+            10 0f 0e 0d 0c 0b 0a 09 08 07 06 05 04 03 02 01
+            ff fe fd fc fb fa f9 f8 f7 f6
+        </part>
+        <part repeat="0xa">00</part>
+        <!-- the sound board (MiSTer_ArcadeSoundServer): at 0x1C02000 and 0x1C82000, hornet_sndbridge's PROG and SAMPLES -->
+        <part name="778a08.7s" crc="6259b4bf"/>
+        <part name="778a09.16p" crc="e8c6fd93"/>
+        <part name="778a10.14p" crc="c6a0857b"/>
+        <part name="778a11.12p" crc="40199382"/>
+        <part name="778a12.9p" crc="27d0c724"/>
+    </rom>
+    <!-- X76F041 security EEPROM (548 bytes, ioctl index 1) -->
+    <rom index="1" zip="nbapbp.zip" md5="none">
+        <part name="security_eeprom_uab" crc="bdef9a1f"/>
+    </rom>
+    <!-- the M48T58 saved and restored (KonamiHornet.sv, ioctl index 4) -->
+    <nvram index="4" size="8192"/>
+
+    <!-- MAME's defaults (0x7B) but Monitor Type 15KHz (0x7A): JAMMA, 2 Player, Skip Post On -->
+    <switches default="7A">
+        <dip name="Skip Post" bits="7" ids="On,Off"/>
+        <dip name="Screen Flip (H)" bits="6" ids="On,Off"/>
+        <dip name="Screen Flip (V)" bits="5" ids="On,Off"/>
+        <dip name="Harness" bits="2" ids="JAMMA,JVS"/>
+        <dip name="Cabinet Type" bits="1" ids="4 Player,2 Player"/>
+        <dip name="Monitor Type" bits="0" ids="15KHz,24KHz"/>
+    </switches>
+
+    <buttons names="Shoot,Pass,Turbo,Start,Coin,Service,Test" default="A,B,X,Start,Select,R,L"/>
+</misterromdescription>
