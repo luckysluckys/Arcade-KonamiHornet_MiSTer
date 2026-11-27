@@ -31,7 +31,7 @@ assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
-assign VGA_SL = 0;
+assign VGA_SL = status[10:9];
 assign VGA_F1 = 0;
 assign VGA_SCALER  = 0;
 assign VGA_DISABLE = 0;
@@ -67,15 +67,18 @@ assign VIDEO_ARY = (!ar) ? (rotate_en ? 12'd4 : 12'd3) : 12'd0;
 localparam CONF_STR = {
 	"KonamiHornet;;",
 	"-;",
-	"H5O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P1,Video Settings;",
+	"P1H5O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 `ifdef MISTER_FB
-	"H5O[64:63],Orientation,Auto,Off,CW,CCW;",
+	"P1H5O[64:63],Orientation,Auto,Off,CW,CCW;",
 `endif
+	"P1O[10:9],Scanlines,Off,25%,50%,75%;",
+	"P1O[11],Color Boost,Off,On;",
+	"P1O[8],Slowdown indicator,Off,On;",
 	"-;",
 	"DIP;",
 	"C,Cheats;",
 	"O[7],Cheats Enabled,Yes,No;",
-	"O[8],Slowdown indicator,Off,On;",
 	"-;",
 	"R[0],Reset and close OSD;",
 	"J1,Power Up,Shot,Missile,Start,Coin,Service,Test,Pause;",
@@ -89,6 +92,8 @@ wire   [1:0] buttons;
 wire [127:0] status;
 wire  [31:0] joy_pad_0, joy_pad_1;
 wire  [10:0] ps2_key;
+wire  [21:0] gamma_bus;
+assign gamma_bus[21] = 1'b1;
 
 wire        ioctl_download;
 wire [15:0] ioctl_index;
@@ -106,7 +111,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
 	.EXT_BUS(),
-	.gamma_bus(),
+	.gamma_bus(gamma_bus),
 
 	.forced_scandoubler(forced_scandoubler),
 
@@ -495,34 +500,89 @@ hornet_rom_loader rom_loader (
 
 assign CLK_VIDEO = clk_sys;
 assign CE_PIXEL  = vid_ce;
-assign VGA_DE = !(vid_hb || vid_vb);
-assign VGA_HS = vid_hs;
-assign VGA_VS = vid_vs;
-// Slowdown indicator (OSD): a yellow 8x8 square in the top-right corner for 30 frames after a buffer
-// swap that came two to fifteen frames after the one before (the game below 60 frames a second; a
-// screen held longer is not counted), or a tilemap line not built when shown
-logic       vb_q;
-logic [1:0] disp_q;
+
+// MiSTer Custom Gamma Correction (1 M10K, 1-pixel latency; aligned with vid_ce at clk_sys/4)
+wire [7:0] gam_r, gam_g, gam_b;
+wire       gam_hs, gam_vs, gam_hb, gam_vb;
+gamma_corr u_gamma (
+	.clk_sys(gamma_bus[20]),
+	.clk_vid(clk_sys),
+	.ce_pix(vid_ce),
+	.gamma_en(gamma_bus[19]),
+	.gamma_wr(gamma_bus[18]),
+	.gamma_wr_addr(gamma_bus[17:8]),
+	.gamma_value(gamma_bus[7:0]),
+	.HSync(vid_hs), .VSync(vid_vs), .HBlank(vid_hb), .VBlank(vid_vb),
+	.RGB_in({vid_r, vid_g, vid_b}),
+	.HSync_out(gam_hs), .VSync_out(gam_vs), .HBlank_out(gam_hb), .VBlank_out(gam_vb),
+	.RGB_out({gam_r, gam_g, gam_b})
+);
+
+assign VGA_DE = !(gam_hb || gam_vb);
+assign VGA_HS = gam_hs;
+assign VGA_VS = gam_vs;
+
+// Delay vid_x/vid_y by 1 pixel to stay aligned with gamma_corr output
+logic [9:0] vid_x_q, vid_y_q;
+always_ff @(posedge clk_sys) if (vid_ce) begin
+	vid_x_q <= vid_x;
+	vid_y_q <= vid_y;
+end
+
+// Slowdown indicator (OSD): 8x8 square in the top-right corner for 30 frames after a missed frame
+// or tilemap overrun: yellow = Voodoo/SHARC, red = PPC, blue = 2D tilemap overrun
+logic       vb_q, vb_dsp_idle;
+logic [1:0] disp_q, ind_idle_s, ind_kind;
 logic [3:0] f_since;                   // frames since the last swap, saturating
 logic [4:0] ind_t;                     // frames the square stays
 always_ff @(posedge clk_sys) begin
+	ind_idle_s <= {ind_idle_s[0], dsp_idle};
 	vb_q <= vblank;
 	disp_q <= v_displayed;
 	if (vblank && !vb_q) begin
+		vb_dsp_idle <= ind_idle_s[1];
 		if (f_since != 4'hF) f_since <= f_since + 1'd1;
 		if (ind_t != 0) ind_t <= ind_t - 1'd1;
 	end
 	if (v_displayed != disp_q) begin
 		f_since <= 4'd0;
-		if (f_since >= 4'd2 && f_since != 4'hF) ind_t <= 5'd30;
+		if (f_since >= 4'd2 && f_since != 4'hF) begin
+			ind_t    <= 5'd30;
+			ind_kind <= vb_dsp_idle ? 2'd2 : 2'd1;
+		end
 	end
-	if (vid_overrun) ind_t <= 5'd30;
+	if (vid_overrun) begin
+		ind_t    <= 5'd30;
+		ind_kind <= 2'd3;
+	end
 end
-wire ind_on = status[8] && ind_t != 0 && vid_x >= 10'd504 && vid_x < 10'd512 && vid_y < 10'd8;
+wire ind_on = status[8] && ind_t != 0 && vid_x_q >= 10'd504 && vid_x_q < 10'd512 && vid_y_q < 10'd8;
 
-assign VGA_R  = ind_on ? 8'hFF : vid_r;
-assign VGA_G  = ind_on ? 8'hFF : vid_g;
-assign VGA_B  = ind_on ? 8'h00 : vid_b;
+function automatic [7:0] vid_fx(input [7:0] c, input [1:0] sl_m, input odd, input boost);
+	logic [8:0] b;
+	logic [7:0] c1;
+	b  = {1'b0, c} + {4'b0, c[7:3]};
+	c1 = boost ? (b[8] ? 8'hFF : b[7:0]) : c;
+	if (!odd || sl_m == 2'd0) vid_fx = c1;
+	else case (sl_m)
+		2'd1:    vid_fx = {1'b0, c1[7:1]} + {2'b00, c1[7:2]}; // 25% scanlines
+		2'd2:    vid_fx = {1'b0, c1[7:1]};                    // 50% scanlines
+		2'd3:    vid_fx = {2'b00, c1[7:2]};                   // 75% scanlines
+		default: vid_fx = c1;
+	endcase
+endfunction
+
+wire [7:0] fx_r = vid_fx(gam_r, status[10:9], vid_y_q[0], status[11]);
+wire [7:0] fx_g = vid_fx(gam_g, status[10:9], vid_y_q[0], status[11]);
+wire [7:0] fx_b = vid_fx(gam_b, status[10:9], vid_y_q[0], status[11]);
+
+wire [7:0] ind_r = (ind_kind == 2'd3) ? 8'h00 : 8'hFF;
+wire [7:0] ind_g = (ind_kind == 2'd1) ? 8'hFF : (ind_kind == 2'd3) ? 8'hA0 : 8'h20;
+wire [7:0] ind_b = (ind_kind == 2'd3) ? 8'hFF : (ind_kind == 2'd2) ? 8'h20 : 8'h00;
+
+assign VGA_R  = ind_on ? ind_r : fx_r;
+assign VGA_G  = ind_on ? ind_g : fx_g;
+assign VGA_B  = ind_on ? ind_b : fx_b;
 
 // the sound board on the HPS (MiSTer_ArcadeSoundServer) as master 7: the PPC's K056800 and SNDRES writes out,
 // the server's replies in (hornet_sndbridge has the shared block's layout)

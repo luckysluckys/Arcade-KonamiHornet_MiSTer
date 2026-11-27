@@ -606,9 +606,9 @@ assign io_memFbColorRead_writeData = 32'h0;
 // about 22 bits; s32(i * 256 / W) = (|i| >> 8) y >> (71 - lz) with the signs (MAME: doubles;
 // docs/HACKS.md).
 
-localparam int TSB = 4;                                // s slot bits (16 tiles = 64 texels)
+localparam int TSB = 5;                                // s slot bits (32 tiles = 128 texels)
 localparam int TTB = 5;                                // t slot bits (32 tiles = 128 texels)
-localparam int TSW = TSB + TTB;                        // 512 tiles (-24 M10K vs 1024)
+localparam int TSW = TSB + TTB;                        // 1024 tiles
 
 logic        stall;                                    // a cache fill is under way
 logic        px_run;                                   // the iterators are issuing a span

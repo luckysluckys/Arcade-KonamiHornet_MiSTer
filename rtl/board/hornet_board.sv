@@ -532,7 +532,33 @@ always_comb begin
     end
 end
 
-assign a_req = a_busy;
+logic        a_we_r;
+logic [22:0] a_addr_r;
+logic [3:0]  a_be_r;
+logic [31:0] a_wdata_r;
+
+wire fl_dn = d_req && d_pa[23];
+wire fl_d  = !reset && !a_busy && (ad_pend || fl_dn);
+wire fl_i  = !reset && !a_busy && !fl_d && (ai_pend || ic_mreq) && !pause;
+wire fl_c  = !reset && !a_busy && !fl_d && !fl_i && ch_req && !ch_out;
+
+always_comb begin
+    if (a_busy) begin
+        a_req = 1'b1; a_we = a_we_r; a_addr = a_addr_r; a_be = a_be_r; a_wdata = a_wdata_r;
+    end else if (fl_d) begin
+        a_req   = 1'b1;
+        a_addr  = ad_pend ? ad_addr  : d_pa[22:0];
+        a_we    = ad_pend ? ad_we    : d_we;
+        a_be    = ad_pend ? ad_be    : d_be;
+        a_wdata = ad_pend ? ad_wdata : d_wdata;
+    end else if (fl_i) begin
+        a_req = 1'b1; a_we = 1'b0; a_addr = ai_pend ? ai_addr : ic_maddr; a_be = 4'hF; a_wdata = 32'h0;
+    end else if (fl_c) begin
+        a_req = 1'b1; a_we = ch_we; a_addr = ch_pa; a_be = ch_be; a_wdata = {4{ch_byte}};
+    end else begin
+        a_req = 1'b0; a_we = a_we_r; a_addr = a_addr_r; a_be = a_be_r; a_wdata = a_wdata_r;
+    end
+end
 
 always_ff @(posedge clk) begin
     if (reset) begin
@@ -596,18 +622,18 @@ always_ff @(posedge clk) begin
             if (a_busy && a_ack) begin a_busy <= 1'b0; a_own_c <= 1'b0; end
             if (go_c) begin
                 a_busy <= 1'b1; a_own_d <= 1'b0; a_own_c <= 1'b1;
-                a_addr <= ch_pa; a_we <= ch_we; a_be <= ch_be; a_wdata <= {4{ch_byte}};
+                a_addr_r <= ch_pa; a_we_r <= ch_we; a_be_r <= ch_be; a_wdata_r <= {4{ch_byte}};
             end
             if (go_d) begin
                 a_busy <= 1'b1; a_own_d <= 1'b1; a_own_c <= 1'b0;
                 if (ad_pend) begin
-                    a_addr <= ad_addr; a_we <= ad_we; a_be <= ad_be; a_wdata <= ad_wdata;
+                    a_addr_r <= ad_addr; a_we_r <= ad_we; a_be_r <= ad_be; a_wdata_r <= ad_wdata;
                 end else begin
-                    a_addr <= d_pa[22:0]; a_we <= d_we; a_be <= d_be; a_wdata <= d_wdata;
+                    a_addr_r <= d_pa[22:0]; a_we_r <= d_we; a_be_r <= d_be; a_wdata_r <= d_wdata;
                 end
             end else if (go_i) begin
                 a_busy <= 1'b1; a_own_d <= 1'b0; a_own_c <= 1'b0;
-                a_addr <= ai_pend ? ai_addr : ic_maddr; a_we <= 1'b0; a_be <= 4'hF;
+                a_addr_r <= ai_pend ? ai_addr : ic_maddr; a_we_r <= 1'b0; a_be_r <= 4'hF;
             end
             // waiting requests: taken, or newly arrived and not taken
             if (go_d && ad_pend) ad_pend <= 1'b0;
@@ -1074,7 +1100,7 @@ hornet_video video (
     .k_raddr(kv_addr), .k_rdata(kv_q),
     .c_req, .c_addr, .c_ack, .c_rdata,
     .s_read, .s_addr, .s_burst, .s_waitn, .s_rvalid, .s_rdata, .s_rdata_hi,
-    .v_base(v_base0), .v_stride, .v_xoffs, .v_yoffs, .v_width, .v_height, .hs_start, .vs_start,
+    .v_base(v_base0), .v_stride, .v_xoffs, .v_yoffs, .v_height, .hs_start, .vs_start,
     .clut_we, .clut_idx, .clut_data,
     .vid_ce, .vid_de, .vid_x, .vid_y, .vid_r, .vid_g, .vid_b, .vid_hb, .vid_vb, .vid_hs, .vid_vs,
     .overrun(vid_overrun)
@@ -1094,7 +1120,7 @@ logic        vb_restart;
 // Voodoo's vblank starts and stops at line 0 (m_vsyncstart 0, voodoo.cpp:2527-2603)
 wire  [11:0] vtotal = (vsync_on + vsync_off == 12'd0) ? 12'd428 : vsync_on + vsync_off;
 logic [9:0]  v_xoffs, v_yoffs;         // backPorch (0x208): horizontal + 2, vertical
-logic [9:0]  v_width, v_height;        // videoDimensions (0x20C): xwidth [9:0], yheight [25:16]
+logic [9:0]  v_height;                 // videoDimensions (0x20C) bits 25:16
 // MAME takes the line rate whose frame is nearest its current one, hornet.cpp's 58.05 Hz when the
 // game writes the timing (voodoo.cpp:2759-2790): under 333 lines 15.75 kHz, else 25 kHz (31.5 kHz
 // from 480 lines; no set asks for it). 15.75 kHz: 813 pixels of 5 clocks (15.744 kHz); 25 kHz:
@@ -1122,16 +1148,13 @@ always_ff @(posedge clk) begin
         // hornet.cpp's screen until the Voodoo's timing is written: 512 x 384 from (41, 27); the
         // sync pulse gradius4's
         vsync_on <= 12'd0; vsync_off <= 12'd0; v_xoffs <= 10'd41; v_yoffs <= 10'd27;
-        v_width <= 10'd512; v_height <= 10'd384; hsync_on <= 8'h27;
+        v_height <= 10'd384; hsync_on <= 8'h27;
     end else if (v_fbi_wr && h_addr[7:0] == 8'h89) begin
         vsync_on  <= h_wdata[11:0];
         vsync_off <= h_wdata[27:16];
     end
     if (v_fbi_wr && h_addr[7:0] == 8'h88) hsync_on <= h_wdata[7:0];
-    if (v_fbi_wr && h_addr[7:0] == 8'h83) begin
-        v_width  <= h_wdata[9:0];
-        v_height <= h_wdata[25:16];
-    end
+    if (v_fbi_wr && h_addr[7:0] == 8'h83) v_height <= h_wdata[25:16];
     if (v_fbi_wr && h_addr[7:0] == 8'h82) begin
         v_xoffs <= {2'b0, h_wdata[7:0]} + 10'd2;
         v_yoffs <= {2'b0, h_wdata[23:16]};

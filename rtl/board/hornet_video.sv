@@ -61,7 +61,6 @@ module hornet_video (
     input  logic [15:0] v_stride,       // pixels per row
     input  logic [9:0]  v_xoffs,        // backPorch.horizontal + 2 (voodoo.cpp:2418)
     input  logic [9:0]  v_yoffs,        // backPorch.vertical
-    input  logic [9:0]  v_width,        // videoDimensions.xwidth (up to 640, e.g. 512 or 600)
     input  logic [9:0]  v_height,       // videoDimensions.yheight
     input  logic [9:0]  hs_start,       // first pixel of the hsync pulse, which ends the line
     input  logic [11:0] vs_start,       // first line of vsync, which runs to the frame's end
@@ -81,7 +80,7 @@ module hornet_video (
     output logic        overrun         // pulse: the line being built was not finished in time
 );
 
-wire [9:0] vis_w = (v_width == 10'd0 || v_width > 10'd640) ? 10'd512 : v_width;
+localparam int VIS_W = 512;
 
 // ------------------------------------------------------------------------------------------
 // CLUT and its per-channel tables
@@ -147,14 +146,14 @@ always_ff @(posedge clk) begin
 end
 
 // ------------------------------------------------------------------------------------------
-// Line buffers: [bank][x], supporting up to 640 pixels/line
+// Line buffers: [bank][x]
 // ------------------------------------------------------------------------------------------
 
 // block RAMs, {bank, x}: written a clock after the builders ask, read by the output. Instanced:
 // inferred, Quartus retimed vbuf's read register into the CLUT lookup and built it from registers
 logic        vb_we, kb_we;
-logic [8:0]  vb_wa;                     // bank * 160 + beat (four pixels a beat, max 320)
-logic [11:0] kb_wa;                     // bank * 640 + x (max 2560)
+logic [7:0]  vb_wa;                     // {bank, beat}: four pixels a beat
+logic [10:0] kb_wa;
 logic [63:0] vb_wd;
 logic [16:0] kb_wd;
 logic [63:0] vb_q;
@@ -202,13 +201,13 @@ logic [9:0]  xi_n;
 // ---------------------------------------------------------------- Voodoo row
 typedef enum logic [1:0] { VF_IDLE, VF_ZERO, VF_REQ, VF_DATA } vf_t;
 vf_t         vf;
-logic [8:0]  vf_w;                      // next word of the line (two pixels per word)
+logic [8:0]  vf_w;                      // next word of the line
 logic        vf_bank;
 logic [25:0] v_rowbase;                 // the displayed buffer's row for b_line (word aligned)
 
 assign s_read  = vf == VF_REQ;
 assign s_addr  = {v_rowbase[25:2], 2'b00};
-assign s_burst = {2'b00, vis_w[9:1]};
+assign s_burst = 11'(VIS_W / 2);
 
 // ---------------------------------------------------------------- K037122 row
 typedef enum logic [2:0] { KF_IDLE, KF_RUN, KF_TILE, KF_CHAR, KF_END } kf_t;
@@ -222,7 +221,7 @@ logic [16:0] kf_rwa;                    // row held in kf_row (word address / 4)
 logic        kf_rhave;
 logic [127:0] kf_row;
 logic        kp_we, kp_pal;             // the pixel written next clock: transparent, or the palette
-logic [9:0]  kp_x;                      // pixel x read this clock (0..639)
+logic [8:0]  kp_x;                      // word read this clock
 
 wire [10:0] px = cx[26:16];
 wire [10:0] py = cy[26:16];
@@ -268,15 +267,15 @@ always_ff @(posedge clk) begin
         end else begin
             case (vf)
             VF_ZERO: begin
-                vb_we <= 1'b1; vb_wa <= vf_bank ? (9'd160 + {1'b0, vf_w[8:1]}) : {1'b0, vf_w[8:1]}; vb_wd <= 64'h0;
+                vb_we <= 1'b1; vb_wa <= {vf_bank, vf_w[7:1]}; vb_wd <= 64'h0;
                 vf_w <= vf_w + 9'd2;
-                if (vf_w + 9'd2 >= vis_w[9:1]) vf <= VF_IDLE;
+                if (vf_w == 9'(VIS_W / 2 - 2)) vf <= VF_IDLE;
             end
             VF_REQ: if (s_waitn) vf <= VF_DATA;
             VF_DATA: if (s_rvalid) begin
-                vb_we <= 1'b1; vb_wa <= vf_bank ? (9'd160 + {1'b0, vf_w[8:1]}) : {1'b0, vf_w[8:1]}; vb_wd <= {s_rdata_hi, s_rdata};
+                vb_we <= 1'b1; vb_wa <= {vf_bank, vf_w[7:1]}; vb_wd <= {s_rdata_hi, s_rdata};
                 vf_w <= vf_w + 9'd2;
-                if (vf_w + 9'd2 >= vis_w[9:1]) vf <= VF_IDLE;
+                if (vf_w == 9'(VIS_W / 2 - 2)) vf <= VF_IDLE;
             end
             default: ;
             endcase
@@ -290,8 +289,7 @@ always_ff @(posedge clk) begin
             xi_n <= xi_n - 10'd1;
         end
         if (kp_we) begin
-            kb_we <= 1'b1; kb_wa <= {1'b0, b_bank, 9'd0} + {3'b0, b_bank, 7'd0} + {2'b0, kp_x};
-            kb_wd <= kp_pal ? {1'b1, k_rdata[15:0]} : 17'h0;
+            kb_we <= 1'b1; kb_wa <= {b_bank, kp_x}; kb_wd <= kp_pal ? {1'b1, k_rdata[15:0]} : 17'h0;
         end
         kp_we <= 1'b0;
         case (kf)
@@ -313,7 +311,7 @@ always_ff @(posedge clk) begin
                 end
             end
         KF_RUN:
-            if (kf_x == vis_w) kf <= KF_END;
+            if (kf_x == 10'(VIS_W)) kf <= KF_END;
             else if (inmap && !k_thit) begin
                 kf_tidx <= ti;                  // tile word read this clock (k_raddr)
                 kf <= KF_TILE;
@@ -323,7 +321,7 @@ always_ff @(posedge clk) begin
             end else begin
                 // a pixel: transparent outside the map or at pen 0, else its palette word,
                 // read this clock (k_raddr) and written the next
-                kp_we <= 1'b1; kp_x <= kf_x; kp_pal <= inmap && cpen != 8'h0;
+                kp_we <= 1'b1; kp_x <= kf_x[8:0]; kp_pal <= inmap && cpen != 8'h0;
                 kf_x <= kf_x + 10'd1;
                 cx <= cx + incxx; cy <= cy + incxy;
             end
@@ -345,31 +343,30 @@ end
 // Output
 // ------------------------------------------------------------------------------------------
 
-wire [9:0]  hpos = hpix;
-wire        vis  = hpos >= v_xoffs && hpos < v_xoffs + vis_w && vpos >= v_yoffs && vpos < v_yoffs + v_height;
-wire [9:0]  ox   = hpos - v_xoffs;
-wire [9:0]  ox_safe = (hpos >= v_xoffs && hpos < v_xoffs + vis_w) ? ox : 10'd0;
-wire [8:0]  vb_ra = vpos[0] ? (9'd160 + {1'b0, ox_safe[9:2]}) : {1'b0, ox_safe[9:2]};
-wire [11:0] kb_ra = {1'b0, vpos[1:0], 9'd0} + {3'b0, vpos[1:0], 7'd0} + {2'b0, ox_safe};
+wire [9:0] hpos = hpix;
+wire       vis  = hpos >= v_xoffs && hpos < v_xoffs + 10'(VIS_W) && vpos >= v_yoffs && vpos < v_yoffs + v_height;
+wire [8:0] ox   = 9'(hpos - v_xoffs);
 
-hornet_sdpram #(.AW(9), .DW(64), .WORDS(320), .WORD(1)) u_vbuf (.clk,
+logic [23:0] kb_q24;
+hornet_sdpram #(.AW(8), .DW(64)) u_vbuf (.clk,
     .a_addr(vb_wa), .a_be({8{vb_we}}), .a_wdata(vb_wd),
-    .b_addr(vb_ra), .b_rdata(vb_q));
+    .b_addr({vpos[0], ox[8:2]}), .b_rdata(vb_q));
 wire [31:0] vb_w  = ox[1] ? vb_q[63:32] : vb_q[31:0];
 wire [15:0] vb_px = ox[0] ? vb_w[31:16] : vb_w[15:0];
-hornet_sdpram #(.AW(12), .DW(17), .WORDS(2560), .WORD(1)) u_kbuf (.clk,
-    .a_addr(kb_wa), .a_be({3{kb_we}}), .a_wdata(kb_wd),
-    .b_addr(kb_ra), .b_rdata(kb_q));
+hornet_dpram #(.AW(11), .DW(24)) u_kbuf (.clk,
+    .a_addr(kb_wa), .a_be({3{kb_we}}), .a_wdata({7'h0, kb_wd}), .a_rdata(),
+    .b_addr({vpos[1:0], ox}), .b_be(3'b000), .b_wdata(24'h0), .b_rdata(kb_q24));
+assign kb_q = kb_q24[16:0];
 
 always_ff @(posedge clk) begin
     vid_ce <= pph == 3'd1;
     if (pph == 3'd1) begin
         vid_de <= vis;
-        vid_hb <= !(hpos >= v_xoffs && hpos < v_xoffs + vis_w);
+        vid_hb <= !(hpos >= v_xoffs && hpos < v_xoffs + 10'(VIS_W));
         vid_vb <= !(vpos >= v_yoffs && vpos < v_yoffs + v_height);
         vid_hs <= hpos >= hs_start;
         vid_vs <= {2'b0, vpos} >= vs_start;
-        vid_x <= ox;
+        vid_x <= {1'b0, ox};
         vid_y <= vpos - v_yoffs;
         if (kb_q[16]) begin
             // K037122 palette word: blue 15-11, red 10-6, green 5-0 (pal5bit / pal6bit)

@@ -305,7 +305,7 @@ end
 wire fl_keep = !fl_stale;
 
 // ------------------------------------------------------------------------------------------
-// port A: an 8 KB direct-mapped cache of 8-word lines, write-through
+// port A: a 4 KB direct-mapped cache of 8-word lines, write-through
 // ------------------------------------------------------------------------------------------
 //
 // A request is looked up the clock it is seen and answered the clock after: a read from the line,
@@ -315,16 +315,16 @@ wire fl_keep = !fl_stale;
 // before the second arrives. Only the PPC writes port A's memories, so the lines stay current;
 // flush (the board's reset, which the download comes under) empties the cache.
 
-logic [255:0] a_val;
-logic [15:0]  at_q16;
-wire  [11:0]  at_q = at_q16[11:0];
+(* ramstyle = "MLAB" *) logic [12:0]  at [128]; // tags: a_addr[22:10]
+logic [127:0] a_val;
+logic [12:0]  at_q;
 logic         av_q;
 logic         aq_v;                     // at_q, av_q, aw_q are for the request now
 logic [31:0]  aw_q [4];                 // the half's words
 logic         a_fill, a_fq, a_fh;       // a miss's fill wanted, asked for, its first half written
-wire  [7:0]   a_idx = a_addr[10:3];
+wire  [6:0]   a_idx = a_addr[9:3];
 wire          a_look = aq_v && a_new && (!a_dbg[1] || a_drained);
-wire          a_hit = av_q && at_q == a_addr[22:11] && !a_dbg[0];
+wire          a_hit = av_q && at_q == a_addr[22:10] && !a_dbg[0];
 // during a fill, the half already written of the line filled
 wire          a_fhit = !a_dbg[0] && a_fh && a_addr[22:3] == fl_line[19:0] && a_addr[2] == fl_half;
 wire          a_rhit = a_look && !a_we && (a_fill ? a_fhit : a_hit);
@@ -333,20 +333,17 @@ wire          a_upd = a_wgo && a_hit;
 wire          a_fdv = fl_dv && fl_a;
 assign wq_push = a_wgo;
 
-hornet_sdpram #(.AW(8), .DW(16), .RAM_TYPE("M10K"), .WORD(1)) u_at (.clk,
-    .a_addr(fl_line[7:0]), .a_be({2{a_fdv && fl_end}}), .a_wdata({4'h0, fl_line[19:8]}),
-    .b_addr(a_idx), .b_rdata(at_q16));
-
 genvar gk;
 generate for (gk = 0; gk < 4; gk++) begin : g_al
-    hornet_sdpram #(.AW(9), .DW(32)) u_al (.clk,
-        .a_addr(a_fdv ? {fl_line[7:0], fl_dh} : {a_idx, a_addr[2]}),
+    hornet_sdpram #(.AW(8), .DW(32)) u_al (.clk,
+        .a_addr(a_fdv ? {fl_line[6:0], fl_dh} : {a_idx, a_addr[2]}),
         .a_be(a_fdv ? 4'hF : (a_upd && a_addr[1:0] == 2'(gk)) ? a_be : 4'h0),
         .a_wdata(a_fdv ? fl_data[32*gk +: 32] : a_wdata),
         .b_addr({a_idx, a_addr[2]}), .b_rdata(aw_q[gk]));
 end endgenerate
 
 always_ff @(posedge clk) begin
+    at_q <= at[a_idx];
     av_q <= a_val[a_idx];
     aq_v <= a_new && !a_fdv;
     a_ack <= 1'b0;
@@ -355,12 +352,13 @@ always_ff @(posedge clk) begin
     if (a_look && !a_we && !a_fill && !a_hit) a_fill <= 1'b1;
     if (fl == FL_IDLE && go_a && !go_b && !go_c) begin a_fq <= 1'b1; a_fh <= 1'b0; end
     if (a_fdv && !fl_end) begin
-        a_val[fl_line[7:0]] <= 1'b0;
+        a_val[fl_line[6:0]] <= 1'b0;
         a_fh <= 1'b1;
         if (a_new && !a_rhit) begin a_ack <= 1'b1; a_rdata <= fl_data[32*a_addr[1:0] +: 32]; end
     end
     if (a_fdv && fl_end) begin
-        a_val[fl_line[7:0]] <= 1'b1;
+        at[fl_line[6:0]] <= fl_line[19:7];
+        a_val[fl_line[6:0]] <= 1'b1;
         a_fill <= 1'b0; a_fq <= 1'b0; a_fh <= 1'b0;
     end
     if (a_fill && !a_fq && !a_req) a_fill <= 1'b0;   // withdrawn (the board's reset) before its fill
@@ -369,21 +367,21 @@ always_ff @(posedge clk) begin
 end
 
 // ------------------------------------------------------------------------------------------
-// port C: the character cache
+// port C: the character cache (64 lines x 8 words = 2 KB, 2 M10K)
 // ------------------------------------------------------------------------------------------
 
-logic [127:0] cd [256];                 // {index, half}: four words
-(* ramstyle = "MLAB" *) logic [8:0]   ct [128]; // tags
-logic [127:0] c_valid;
+logic [127:0] cd [128];                 // {index, half}: four words
+(* ramstyle = "MLAB" *) logic [9:0]   ct [64]; // tags: c_addr[18:9]
+logic [63:0]  c_valid;
 logic [127:0] cd_q;
-logic [8:0]   ct_q;
+logic [9:0]   ct_q;
 logic         cv_q;
 logic [18:0]  cq_a;                     // the address cd_q and ct_q are for
 logic         cq_v;                     // ... read for a request, after the last fill write
-wire  [6:0]   c_idx = c_addr[9:3];
+wire  [5:0]   c_idx = c_addr[8:3];
 wire  [21:0]  c_line = C_LINE0 + {6'h00, c_addr[18:3]};
 wire          c_look = cq_v && c_req && !c_ack && cq_a == c_addr;
-wire          c_hit = c_look && cv_q && ct_q == c_addr[18:10];
+wire          c_hit = c_look && cv_q && ct_q == c_addr[18:9];
 
 always_ff @(posedge clk) begin
     cd_q <= cd[{c_idx, c_addr[2]}];
@@ -404,17 +402,17 @@ always_ff @(posedge clk) begin
         c_rdata <= fl_data;
     end
     if (fl_dv && fl_c) begin
-        cd[{fl_line[6:0], fl_dh}] <= fl_data;
+        cd[{fl_line[5:0], fl_dh}] <= fl_data;
         // the slot's old line is gone with its first half (a request answered early may look it up
         // before the second half and the tag arrive)
-        if (!fl_end) c_valid[fl_line[6:0]] <= 1'b0;
-        if (fl_end) begin ct[fl_line[6:0]] <= fl_line[15:7]; c_valid[fl_line[6:0]] <= fl_keep; end
+        if (!fl_end) c_valid[fl_line[5:0]] <= 1'b0;
+        if (fl_end) begin ct[fl_line[5:0]] <= fl_line[15:6]; c_valid[fl_line[5:0]] <= fl_keep; end
     end
-    if (a_cwr) c_valid[wh_a[9:3]] <= 1'b0;
+    if (a_cwr) c_valid[wh_a[8:3]] <= 1'b0;
     if (flush || reset) c_valid <= '0;
     if (reset) c_ack <= 1'b0;
 end
-wire c_miss = c_look && !(cv_q && ct_q == c_addr[18:10]) && !(w_busy && !w_b && w_line == c_line) &&
+wire c_miss = c_look && !(cv_q && ct_q == c_addr[18:9]) && !(w_busy && !w_b && w_line == c_line) &&
               !(a_cwr && a_wline == c_line);
 
 // ------------------------------------------------------------------------------------------
