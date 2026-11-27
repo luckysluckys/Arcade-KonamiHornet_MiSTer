@@ -34,7 +34,7 @@ module hornet_icache (
 );
 
 // address: tag [22:7], set [6:3], word [2:0]
-(* ramstyle = "MLAB" *) logic [15:0] tg0 [16], tg1 [16];
+logic [15:0] tg0_lk, tg1_lk, tg0_st, tg1_st;
 logic [15:0] v0, v1;
 logic [15:0] lru;                       // the way to fill next in each set
 logic [31:0] q0, q1;
@@ -64,10 +64,18 @@ wire  [3:0]  l_set = l_a[6:3];
 logic        stq;
 logic [22:0] stq_a;
 always_ff @(posedge clk) begin stq <= st && !reset; stq_a <= st_addr; end
-wire         st_hit0 = stq && v0[stq_a[6:3]] && tg0[stq_a[6:3]] == stq_a[22:7];
-wire         st_hit1 = stq && v1[stq_a[6:3]] && tg1[stq_a[6:3]] == stq_a[22:7];
 
-// the ways' words in MLAB simple dual-port RAM: port A the fill's writes, port B the lookups
+wire tg0_we = (cs == C_FILL) && m_ack && (f_k == 3'd7) && !f_way;
+wire tg1_we = (cs == C_FILL) && m_ack && (f_k == 3'd7) &&  f_way;
+sharc2_lutram #(.AW(4), .DW(16)) u_tg0_lk (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:7]), .ra(in_set),      .rd(tg0_lk));
+sharc2_lutram #(.AW(4), .DW(16)) u_tg1_lk (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:7]), .ra(in_set),      .rd(tg1_lk));
+sharc2_lutram #(.AW(4), .DW(16)) u_tg0_st (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:7]), .ra(stq_a[6:3]),  .rd(tg0_st));
+sharc2_lutram #(.AW(4), .DW(16)) u_tg1_st (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:7]), .ra(stq_a[6:3]),  .rd(tg1_st));
+
+wire         st_hit0 = stq && v0[stq_a[6:3]] && tg0_st == stq_a[22:7];
+wire         st_hit1 = stq && v1[stq_a[6:3]] && tg1_st == stq_a[22:7];
+
+// the ways' words in M10K simple dual-port RAM: port A the fill's writes, port B the lookups
 logic        f_we;
 logic [6:0]  f_wa;
 always_comb begin
@@ -90,8 +98,8 @@ always_ff @(posedge clk) begin
     if (take) begin
         r_v <= 1'b0;
         l_a <= in_a;
-        l_h0 <= v0[in_set] && tg0[in_set] == in_a[22:7] && !(st_hit0 && stq_a[6:3] == in_set);
-        l_h1 <= v1[in_set] && tg1[in_set] == in_a[22:7] && !(st_hit1 && stq_a[6:3] == in_set);
+        l_h0 <= v0[in_set] && tg0_lk == in_a[22:7] && !(st_hit0 && stq_a[6:3] == in_set);
+        l_h1 <= v1[in_set] && tg1_lk == in_a[22:7] && !(st_hit1 && stq_a[6:3] == in_set);
         cs <= C_LOOK;
     end else case (cs)
     C_LOOK:
@@ -108,8 +116,8 @@ always_ff @(posedge clk) begin
         if (f_k == l_a[2:0]) f_word <= m_rdata;
         f_k <= f_k + 3'd1;
         if (f_k == 3'd7) begin
-            if (f_way) begin tg1[l_set] <= l_a[22:7]; v1[l_set] <= !f_stale; end
-            else begin tg0[l_set] <= l_a[22:7]; v0[l_set] <= !f_stale; end
+            if (f_way) v1[l_set] <= !f_stale;
+            else       v0[l_set] <= !f_stale;
             lru[l_set] <= !f_way;
             cs <= C_DONE;
         end else m_req <= 1'b1;

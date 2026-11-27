@@ -170,13 +170,16 @@ logic [3:0]  w_be;
 logic        b_wack;                    // port B's write is done
 
 // port A's writes, acknowledged when queued (port A's cache, below), written in order
-(* ramstyle = "logic" *) logic [22:0] wq_a [4];
-logic [3:0]  wq_be [4];
-(* ramstyle = "logic" *) logic [31:0] wq_d [4];
 logic [1:0]  wq_r, wq_w;
 logic [2:0]  wq_n;
 logic        wq_push;
-wire  [22:0] wh_a = wq_a[wq_r];         // the head's address
+wire  [58:0] wq_head;
+sharc2_lutram #(.AW(2), .DW(59)) u_wq (
+    .clk, .we(wq_push), .wa(wq_w), .wd({a_addr, a_be, a_wdata}), .ra(wq_r), .rd(wq_head)
+);
+wire  [22:0] wh_a  = wq_head[58:36];    // the head's address
+wire  [3:0]  wh_be = wq_head[35:32];
+wire  [31:0] wh_d  = wq_head[31:0];
 
 wire  a_new = a_req && !a_ack;
 wire  b_wnew = br_req && br_we && !b_ack && !b_wack;
@@ -189,7 +192,7 @@ wire  [21:0] w_line = w_hw[25:4];       // byte bits 26:5
 wire  a_drained = wq_n == 3'd0 && !(w_busy && !w_b);
 
 always_ff @(posedge clk) begin
-    if (wq_push) begin wq_a[wq_w] <= a_addr; wq_be[wq_w] <= a_be; wq_d[wq_w] <= a_wdata; wq_w <= wq_w + 2'd1; end
+    if (wq_push) wq_w <= wq_w + 2'd1;
     if (a_take_wr) wq_r <= wq_r + 2'd1;
     wq_n <= wq_n + 3'(wq_push) - 3'(a_take_wr);
     if (reset) begin wq_r <= 2'd0; wq_w <= 2'd0; wq_n <= 3'd0; end
@@ -200,7 +203,7 @@ always_ff @(posedge clk) begin
     case (ws)
     W_IDLE:
         if (a_take_wr) begin
-            w_b <= 1'b0; w_hw <= {2'b00, wh_a, 1'b0}; w_d <= wq_d[wq_r]; w_be <= wq_be[wq_r];
+            w_b <= 1'b0; w_hw <= {2'b00, wh_a, 1'b0}; w_d <= wh_d; w_be <= wh_be;
             ws <= W_HI;
         end else if (b_take_wr) begin
             w_b <= 1'b1; w_hw <= {B_WORD0 + 25'(br_addr), 1'b0}; w_d <= br_wdata; w_be <= 4'hF;

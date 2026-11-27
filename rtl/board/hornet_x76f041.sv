@@ -60,11 +60,7 @@ typedef enum logic [3:0] {
     ST_WRITE_DATA,
     ST_CFG_WRITE_DATA,
     ST_READ_CFG_REGS,
-    ST_WRITE_CFG_REGS,
-    ST_PROG_WPW,
-    ST_PROG_RPW,
-    ST_PROG_CPW,
-    ST_RST_PW
+    ST_WRITE_CFG_REGS
 } state_t;
 
 // Persistent EEPROM contents (kept across board reset, loaded via ld_we)
@@ -85,7 +81,6 @@ logic [7:0] m_cmd;
 logic [7:0] m_addr;
 logic       m_pw_ok;
 logic [7:0] m_wbuf [8];
-logic [7:0] m_pw_tmp [16];
 
 // Single-port 8-byte sequential writeback for data_mem (avoids multi-port FF inference)
 logic       wb_active;
@@ -131,11 +126,6 @@ function automatic state_t next_after_pw_ok(input logic [7:0] cmd, input logic [
     3'b010: next_after_pw_ok = ST_CFG_WRITE_DATA;
     3'b011: next_after_pw_ok = ST_READ_DATA;
     3'b100: case (addr)
-        CFG_PROG_WPW:  next_after_pw_ok = ST_PROG_WPW;
-        CFG_PROG_RPW:  next_after_pw_ok = ST_PROG_RPW;
-        CFG_PROG_CPW:  next_after_pw_ok = ST_PROG_CPW;
-        CFG_RST_WPW:   next_after_pw_ok = ST_RST_PW;
-        CFG_RST_RPW:   next_after_pw_ok = ST_RST_PW;
         CFG_PROG_REGS: next_after_pw_ok = ST_WRITE_CFG_REGS;
         CFG_READ_REGS: next_after_pw_ok = ST_READ_CFG_REGS;
         default:       next_after_pw_ok = ST_STOP;
@@ -158,7 +148,7 @@ always_ff @(posedge clk) begin : x76_fsm
     state_t     st;
     logic [7:0] sh, by, cmd_n, addr_n, rval;
     logic [3:0] bi, bcr;
-    logic       sdar_n, pw_ok_n, locked_all, locked_noncfg, ok, eq;
+    logic       sdar_n, pw_ok_n, locked_all, locked_noncfg, ok;
 
     // Sequential 8-byte writeback progress
     if (wb_active) begin
@@ -181,7 +171,6 @@ always_ff @(posedge clk) begin : x76_fsm
         m_cmd <= 8'h00; m_addr <= 8'h00; m_pw_ok <= 1'b0;
         wb_active <= 1'b0; wb_idx <= 3'd0; wb_base <= 9'd0;
         for (int i = 0; i < 8; i++) m_wbuf[i] <= 8'h00;
-        for (int i = 0; i < 16; i++) m_pw_tmp[i] <= 8'h00;
     end else begin
         // 1. write_cs (sysreg_w[3] bit 6)
         if (cs_we) begin
@@ -352,32 +341,6 @@ always_ff @(posedge clk) begin : x76_fsm
                             ST_WRITE_CFG_REGS: begin
                                 if (by < 8'd8) cfg[by[2:0]] <= sh;
                                 by = (by == 8'd7) ? 8'd0 : by + 8'd1;
-                            end
-                            ST_PROG_WPW, ST_PROG_RPW, ST_PROG_CPW: begin
-                                m_pw_tmp[by[3:0]] <= sh;
-                                if (by == 8'd15) begin
-                                    eq = (m_pw_tmp[7] == sh);
-                                    for (int k = 0; k < 7; k++)
-                                        if (m_pw_tmp[k] != m_pw_tmp[k + 8]) eq = 1'b0;
-                                    if (eq) begin
-                                        for (int k = 0; k < 8; k++) begin
-                                            if (st == ST_PROG_WPW)      wpw[k] <= m_pw_tmp[k];
-                                            else if (st == ST_PROG_RPW) rpw[k] <= m_pw_tmp[k];
-                                            else                        cpw[k] <= m_pw_tmp[k];
-                                        end
-                                    end else begin
-                                        sdar_n = 1'b1;
-                                    end
-                                    by = 8'd0;
-                                end else begin
-                                    by = by + 8'd1;
-                                end
-                            end
-                            ST_RST_PW: begin
-                                for (int k = 0; k < 8; k++) begin
-                                    if (addr_n == CFG_RST_WPW) wpw[k] <= 8'h00;
-                                    else                       rpw[k] <= 8'h00;
-                                end
                             end
                             default: ;
                             endcase
