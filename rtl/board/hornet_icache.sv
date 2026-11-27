@@ -74,10 +74,10 @@ always_comb begin
     f_we = cs == C_FILL && m_ack;
     f_wa = {l_set, f_k};
 end
-hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("MLAB"), .WORD(1)) u_w0 (.clk,
+hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w0 (.clk,
     .a_addr(f_wa), .a_be({4{f_we && !f_way}}), .a_wdata(m_rdata),
     .b_addr(rd_a), .b_rdata(q0));
-hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("MLAB"), .WORD(1)) u_w1 (.clk,
+hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w1 (.clk,
     .a_addr(f_wa), .a_be({4{f_we && f_way}}), .a_wdata(m_rdata),
     .b_addr(rd_a), .b_rdata(q1));
 
