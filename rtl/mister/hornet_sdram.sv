@@ -170,11 +170,13 @@ logic [3:0]  w_be;
 logic        b_wack;                    // port B's write is done
 
 // port A's writes, acknowledged when queued (port A's cache, below), written in order
-logic [1:0]  wq_r, wq_w;
-logic [2:0]  wq_n;
+logic [2:0]  wq_r, wq_w;
+logic [3:0]  wq_n;
 logic        wq_push;
+logic [7:0]  wq_v;
+logic [7:0]  wq_tag [8];                // line low bits a_addr[10:3] for non-blocking read misses
 wire  [58:0] wq_head;
-sharc2_lutram #(.AW(2), .DW(59)) u_wq (
+sharc2_lutram #(.AW(3), .DW(59)) u_wq (
     .clk, .we(wq_push), .wa(wq_w), .wd({a_addr, a_be, a_wdata}), .ra(wq_r), .rd(wq_head)
 );
 wire  [22:0] wh_a  = wq_head[58:36];    // the head's address
@@ -186,16 +188,27 @@ wire  b_wnew = br_req && br_we && !b_ack && !b_wack;
 // port B's write first: the SHARC has one access out at a time, while the PPC can keep its queue
 // full in a store loop and would hold the SHARC's write off indefinitely (it did, in the boot)
 wire  b_take_wr = ws == W_IDLE && b_wnew;
-wire  a_take_wr = ws == W_IDLE && wq_n != 3'd0 && !b_wnew;
+wire  a_take_wr = ws == W_IDLE && wq_n != 4'd0 && !b_wnew;
 wire  w_busy = ws == W_HI || ws == W_LO || ws == W_END;
 wire  [21:0] w_line = w_hw[25:4];       // byte bits 26:5
-wire  a_drained = wq_n == 3'd0 && !(w_busy && !w_b);
+wire  a_drained = wq_n == 4'd0 && !(w_busy && !w_b);
+// a read miss only waits on queued writes that can fall in the same line (work RAM or char RAM)
+wire  a_wr_region = (a_addr[22:20] == 3'd0) || (a_addr[22:20] == 3'd4);
+logic a_wconf;
+always_comb begin
+    a_wconf = 1'b0;
+    if (a_wr_region) begin
+        if (w_busy && !w_b && w_line[7:0] == a_addr[10:3]) a_wconf = 1'b1;
+        for (int i = 0; i < 8; i++)
+            if (wq_v[i] && wq_tag[i] == a_addr[10:3]) a_wconf = 1'b1;
+    end
+end
 
 always_ff @(posedge clk) begin
-    if (wq_push) wq_w <= wq_w + 2'd1;
-    if (a_take_wr) wq_r <= wq_r + 2'd1;
-    wq_n <= wq_n + 3'(wq_push) - 3'(a_take_wr);
-    if (reset) begin wq_r <= 2'd0; wq_w <= 2'd0; wq_n <= 3'd0; end
+    if (a_take_wr) begin wq_r <= wq_r + 3'd1; wq_v[wq_r] <= 1'b0; end
+    if (wq_push)   begin wq_w <= wq_w + 3'd1; wq_v[wq_w] <= 1'b1; wq_tag[wq_w] <= a_addr[10:3]; end
+    wq_n <= wq_n + 4'(wq_push) - 4'(a_take_wr);
+    if (reset) begin wq_r <= 3'd0; wq_w <= 3'd0; wq_n <= 4'd0; wq_v <= 8'h00; end
 end
 
 always_ff @(posedge clk) begin
@@ -292,45 +305,48 @@ end
 wire fl_keep = !fl_stale;
 
 // ------------------------------------------------------------------------------------------
-// port A: a 4 KB direct-mapped cache of 8-word lines, write-through
+// port A: an 8 KB direct-mapped cache of 8-word lines, write-through
 // ------------------------------------------------------------------------------------------
 //
 // A request is looked up the clock it is seen and answered the clock after: a read from the line,
 // or a write queued (wq_*) and written into the line if the line holds it. A read that misses
-// waits for the queued writes to reach the SDRAM, then fills its line through the fill engine and
+// waits only for conflicting queued writes, then fills its line through the fill engine and
 // is answered from the first half, which holds its word; the next request may read that half
 // before the second arrives. Only the PPC writes port A's memories, so the lines stay current;
 // flush (the board's reset, which the download comes under) empties the cache.
 
-(* ramstyle = "MLAB" *) logic [12:0]  at [128]; // tags: a_addr[22:10]
-logic [127:0] a_val;
-logic [12:0]  at_q;
+logic [255:0] a_val;
+logic [15:0]  at_q16;
+wire  [11:0]  at_q = at_q16[11:0];
 logic         av_q;
 logic         aq_v;                     // at_q, av_q, aw_q are for the request now
 logic [31:0]  aw_q [4];                 // the half's words
 logic         a_fill, a_fq, a_fh;       // a miss's fill wanted, asked for, its first half written
-wire  [6:0]   a_idx = a_addr[9:3];
+wire  [7:0]   a_idx = a_addr[10:3];
 wire          a_look = aq_v && a_new && (!a_dbg[1] || a_drained);
-wire          a_hit = av_q && at_q == a_addr[22:10] && !a_dbg[0];
+wire          a_hit = av_q && at_q == a_addr[22:11] && !a_dbg[0];
 // during a fill, the half already written of the line filled
 wire          a_fhit = !a_dbg[0] && a_fh && a_addr[22:3] == fl_line[19:0] && a_addr[2] == fl_half;
 wire          a_rhit = a_look && !a_we && (a_fill ? a_fhit : a_hit);
-wire          a_wgo = a_look && a_we && !a_fill && (wq_n != 3'd4 || a_take_wr);
+wire          a_wgo = a_look && a_we && !a_fill && (wq_n != 4'd8 || a_take_wr);
 wire          a_upd = a_wgo && a_hit;
 wire          a_fdv = fl_dv && fl_a;
 assign wq_push = a_wgo;
 
+hornet_sdpram #(.AW(8), .DW(16), .RAM_TYPE("M10K"), .WORD(1)) u_at (.clk,
+    .a_addr(fl_line[7:0]), .a_be({2{a_fdv && fl_end}}), .a_wdata({4'h0, fl_line[19:8]}),
+    .b_addr(a_idx), .b_rdata(at_q16));
+
 genvar gk;
 generate for (gk = 0; gk < 4; gk++) begin : g_al
-    hornet_sdpram #(.AW(8), .DW(32)) u_al (.clk,
-        .a_addr(a_fdv ? {fl_line[6:0], fl_dh} : {a_idx, a_addr[2]}),
+    hornet_sdpram #(.AW(9), .DW(32)) u_al (.clk,
+        .a_addr(a_fdv ? {fl_line[7:0], fl_dh} : {a_idx, a_addr[2]}),
         .a_be(a_fdv ? 4'hF : (a_upd && a_addr[1:0] == 2'(gk)) ? a_be : 4'h0),
         .a_wdata(a_fdv ? fl_data[32*gk +: 32] : a_wdata),
         .b_addr({a_idx, a_addr[2]}), .b_rdata(aw_q[gk]));
 end endgenerate
 
 always_ff @(posedge clk) begin
-    at_q <= at[a_idx];
     av_q <= a_val[a_idx];
     aq_v <= a_new && !a_fdv;
     a_ack <= 1'b0;
@@ -339,13 +355,12 @@ always_ff @(posedge clk) begin
     if (a_look && !a_we && !a_fill && !a_hit) a_fill <= 1'b1;
     if (fl == FL_IDLE && go_a && !go_b && !go_c) begin a_fq <= 1'b1; a_fh <= 1'b0; end
     if (a_fdv && !fl_end) begin
-        a_val[fl_line[6:0]] <= 1'b0;
+        a_val[fl_line[7:0]] <= 1'b0;
         a_fh <= 1'b1;
         if (a_new && !a_rhit) begin a_ack <= 1'b1; a_rdata <= fl_data[32*a_addr[1:0] +: 32]; end
     end
     if (a_fdv && fl_end) begin
-        at[fl_line[6:0]] <= fl_line[19:7];
-        a_val[fl_line[6:0]] <= 1'b1;
+        a_val[fl_line[7:0]] <= 1'b1;
         a_fill <= 1'b0; a_fq <= 1'b0; a_fh <= 1'b0;
     end
     if (a_fill && !a_fq && !a_req) a_fill <= 1'b0;   // withdrawn (the board's reset) before its fill
@@ -457,8 +472,8 @@ always_comb begin
     b_miss = b_rnew && !b_rack && !b_hit && !(w_busy && w_b) && !b_wnew;
     b_next = b_rnew && !b_rack && b_hit && !(bal[!b_hs] && bt[!b_hs] == b_nl) && !(w_busy && w_b);
     go_c = c_miss;
-    go_a = a_fill && !a_fq && a_drained && a_req;
-    go_b = b_miss || b_next;
+    go_a = a_fill && !a_fq && (a_dbg[1] ? a_drained : !a_wconf) && a_req;
+    go_b = b_miss || (b_next && !go_a);
     go_line = go_c ? c_line : go_b ? B_LINE0 + {2'b00, b_miss ? b_line : b_nl} : {2'b00, a_addr[22:3]};
     go_half = go_c ? c_addr[2] : go_b ? (b_miss ? br_addr[2] : 1'b0) : a_addr[2];
     go_slot = b_miss ? !b_mru : !b_hs;

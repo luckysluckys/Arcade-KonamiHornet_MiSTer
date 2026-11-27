@@ -606,8 +606,9 @@ assign io_memFbColorRead_writeData = 32'h0;
 // about 22 bits; s32(i * 256 / W) = (|i| >> 8) y >> (71 - lz) with the signs (MAME: doubles;
 // docs/HACKS.md).
 
-localparam int TCB = 5;                                // texture cache slot bits a coordinate (1024 tiles)
-localparam int TSW = 2 * TCB;
+localparam int TSB = 4;                                // s slot bits (16 tiles = 64 texels)
+localparam int TTB = 5;                                // t slot bits (32 tiles = 128 texels)
+localparam int TSW = TSB + TTB;                        // 512 tiles (-24 M10K vs 1024)
 
 logic        stall;                                    // a cache fill is under way
 logic        px_run;                                   // the iterators are issuing a span
@@ -695,12 +696,17 @@ logic [TSW:0] ra11 [4];
 assign mn3 = 32'((aw3 << c3.lz) >> 32);
 always_ff @(posedge clk) if (!stall) seed4 <= seed_rom[mn3[30:21]];
 
+logic [11:0] sq10, tq10;
+logic        t_dom;
+
 always_ff @(posedge clk) if (!stall) begin
     logic [63:0] as, at;
     logic signed [47:0] e;
     logic signed [19:0] er;
     logic [31:0] yy, qs, qt;
     logic [TSW:0] ra [4];
+    logic signed [11:0] ds_q, dt_q;
+    logic [11:0] abs_ds, abs_dt;
     // q1
     m1.v <= px_run; m1.last <= px_run && p0_x + 10'd1 == s_x1[p0_set];
     m1.set <= p0_set; m1.x <= p0_x; m1.sy <= p0_sy;
@@ -753,6 +759,15 @@ always_ff @(posedge clk) if (!stall) begin
     // q10
     m10 <= m9;
     tc10 <= tex_map(sq9, tq9, nw9);
+    sq10 <= sq9[13:2];
+    tq10 <= tq9[13:2];
+    if (m9.v && m10.v && !m10.last) begin
+        ds_q = $signed(sq9[13:2]) - $signed(sq10);
+        dt_q = $signed(tq9[13:2]) - $signed(tq10);
+        abs_ds = ds_q[11] ? -$signed(ds_q) : ds_q;
+        abs_dt = dt_q[11] ? -$signed(dt_q) : dt_q;
+        t_dom   <= abs_dt > abs_ds;
+    end
     // q11
     m11 <= m10; tc11 <= tc10;
     for (int b = 0; b < 4; b++) ra[b] = '0;
@@ -794,7 +809,7 @@ function automatic logic [26:0] tile_tag(input logic [7:0] s, input logic [7:0] 
     return {texel_addr({s[7:2], 2'b00}, {t[7:2], 2'b00}), t_twb, t16};
 endfunction
 function automatic logic [TSW-1:0] tile_slot(input logic [7:0] s, input logic [7:0] t);
-    return {t[TCB+1:2], s[TCB+1:2]};
+    return {t[TTB+1:2], s[TSB+1:2]};
 endfunction
 // texel k of a footprint: 0 (s0,t0), 1 (s1,t0), 2 (s0,t1), 3 (s1,t1)
 function automatic logic [7:0] tap_s(input tc_t c, input int k);
@@ -919,11 +934,11 @@ always_comb begin
     dk = ms_s[7:2] - cf_s[7:2];
     m_in = ms_t[7:2] == cf_t[7:2] && {2'b00, dk} < {2'b00, cf_kn};
 end
-// two runs share a slot: the same tile row's slots (t[TCB+1:2]) with their columns overlapping
+// two runs share a slot: the same tile row's slots (t[TTB+1:2]) with their columns overlapping
 always_comb begin
-    logic [TCB-1:0] d;
-    d = n_s[TCB+1:2] - cf_s[TCB+1:2];
-    n_conf = n_t[TCB+1:2] == cf_t[TCB+1:2] && ({1'b0, d} < (TCB + 1)'(cf_kn) || {1'b0, TCB'(-d)} < (TCB + 1)'(n_kn));
+    logic [TSB-1:0] d;
+    d = n_s[TSB+1:2] - cf_s[TSB+1:2];
+    n_conf = n_t[TTB+1:2] == cf_t[TTB+1:2] && ({1'b0, d} < (TSB + 1)'(cf_kn) || {1'b0, TSB'(-d)} < (TSB + 1)'(n_kn));
 end
 // s along the pipeline at the miss: the next pixel's (q10) against the missing one's
 wire [7:0]   s_step = tap_s(tc10, 0) - tap_s(tc11, 0);
@@ -966,11 +981,11 @@ always_ff @(posedge clk) begin
             n_pad[n_rq[1:0]] <= !t16 && tf_a[2];
             n_rq <= n_rq + 3'd1;
         end
-        // the next run: a miss outside this run, else the chain's next row
+        // the next run: a miss outside this run, else the chain's next row (disabled on t-dominant spans)
         if (!n_v && !fill_last) begin
             if (miss != 4'h0 && !m_in) begin
                 n_v <= 1'b1; n_t <= {ms_t[7:2], 2'b00}; n_s <= m_rs; n_kn <= m_kn; n_pf <= 1'b0; n_rq <= 3'd0; n_iv <= 4'd0;
-            end else if ((miss == 4'h0 || m_in) && (!cf_pf || pf_ahead < 8'd12) && !drain_pend && ts != T_DRAIN && ts != T_IDLE) begin
+            end else if ((miss == 4'h0 || m_in) && !t_dom && !cf_pf && !drain_pend && ts != T_DRAIN && ts != T_IDLE) begin
                 n_v <= 1'b1; n_t <= pf_next; n_s <= cf_s; n_kn <= cf_kn; n_pf <= 1'b1; n_rq <= 3'd0; n_iv <= 4'd0;
             end
         end

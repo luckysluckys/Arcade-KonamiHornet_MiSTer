@@ -33,10 +33,10 @@ module hornet_icache (
     input  logic [22:0] st_addr
 );
 
-// address: tag [22:7], set [6:3], word [2:0]
-logic [15:0] tg0_lk, tg1_lk, tg0_st, tg1_st;
-logic [15:0] v0, v1;
-logic [15:0] lru;                       // the way to fill next in each set
+// address: tag [22:9], set [8:3], word [2:0] (4 KB, 64 sets x 2 ways x 8 words)
+logic [13:0] tg0_lk, tg1_lk, tg0_st, tg1_st;
+logic [63:0] v0, v1;
+logic [63:0] lru;                       // the way to fill next in each set
 logic [31:0] q0, q1;
 
 // a request: from the PPC this clock, or held from a pause
@@ -53,12 +53,12 @@ logic [2:0]  f_k;                       // the fill's next word, from the line's
 logic        f_way, f_stale, f_wait;
 logic [31:0] f_word;                    // the requested word, as it arrives
 
-wire  [3:0]  in_set = in_a[6:3];
+wire  [5:0]  in_set = in_a[8:3];
 assign ack = (cs == C_LOOK && (l_h0 || l_h1)) || cs == C_DONE;
 // the PPC's next request comes in the clock of the last one's answer, so it is taken then too
 wire         take = in_v && !pause && (cs == C_IDLE || ack);
-wire  [6:0]  rd_a = {in_set, in_a[2:0]};
-wire  [3:0]  l_set = l_a[6:3];
+wire  [8:0]  rd_a = {in_set, in_a[2:0]};
+wire  [5:0]  l_set = l_a[8:3];
 // stores, registered (the store's address decode is long): a fetch from the line in the store's
 // clock or the next may still hit the old words (HACKS.md)
 logic        stq;
@@ -67,39 +67,41 @@ always_ff @(posedge clk) begin stq <= st && !reset; stq_a <= st_addr; end
 
 wire tg0_we = (cs == C_FILL) && m_ack && (f_k == 3'd7) && !f_way;
 wire tg1_we = (cs == C_FILL) && m_ack && (f_k == 3'd7) &&  f_way;
-sharc2_lutram #(.AW(4), .DW(16)) u_tg0_lk (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:7]), .ra(in_set),      .rd(tg0_lk));
-sharc2_lutram #(.AW(4), .DW(16)) u_tg1_lk (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:7]), .ra(in_set),      .rd(tg1_lk));
-sharc2_lutram #(.AW(4), .DW(16)) u_tg0_st (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:7]), .ra(stq_a[6:3]),  .rd(tg0_st));
-sharc2_lutram #(.AW(4), .DW(16)) u_tg1_st (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:7]), .ra(stq_a[6:3]),  .rd(tg1_st));
+sharc2_lutram #(.AW(6), .DW(14)) u_tg0_lk (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:9]), .ra(in_set),     .rd(tg0_lk));
+sharc2_lutram #(.AW(6), .DW(14)) u_tg1_lk (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:9]), .ra(in_set),     .rd(tg1_lk));
+sharc2_lutram #(.AW(6), .DW(14)) u_tg0_st (.clk, .we(tg0_we), .wa(l_set), .wd(l_a[22:9]), .ra(stq_a[8:3]), .rd(tg0_st));
+sharc2_lutram #(.AW(6), .DW(14)) u_tg1_st (.clk, .we(tg1_we), .wa(l_set), .wd(l_a[22:9]), .ra(stq_a[8:3]), .rd(tg1_st));
 
-wire         st_hit0 = stq && v0[stq_a[6:3]] && tg0_st == stq_a[22:7];
-wire         st_hit1 = stq && v1[stq_a[6:3]] && tg1_st == stq_a[22:7];
+wire         st_hit0 = stq && v0[stq_a[8:3]] && tg0_st == stq_a[22:9];
+wire         st_hit1 = stq && v1[stq_a[8:3]] && tg1_st == stq_a[22:9];
 
 // the ways' words in M10K simple dual-port RAM: port A the fill's writes, port B the lookups
 logic        f_we;
-logic [6:0]  f_wa;
+logic [8:0]  f_wa;
 always_comb begin
     f_we = cs == C_FILL && m_ack;
     f_wa = {l_set, f_k};
 end
-hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w0 (.clk,
+hornet_sdpram #(.AW(9), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w0 (.clk,
     .a_addr(f_wa), .a_be({4{f_we && !f_way}}), .a_wdata(m_rdata),
     .b_addr(rd_a), .b_rdata(q0));
-hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w1 (.clk,
+hornet_sdpram #(.AW(9), .DW(32), .RAM_TYPE("M10K"), .WORD(1)) u_w1 (.clk,
     .a_addr(f_wa), .a_be({4{f_we && f_way}}), .a_wdata(m_rdata),
     .b_addr(rd_a), .b_rdata(q1));
 
 assign rdata = cs == C_DONE ? f_word : l_h1 ? q1 : q0;
-assign m_addr = {l_a[22:3], f_k};
+wire   c_miss = (cs == C_LOOK) && !(l_h0 || l_h1) && !pause;
+wire   f_more = (cs == C_FILL) && m_ack && (f_k != 3'd7);
+assign m_req  = !reset && (c_miss || f_more);
+assign m_addr = {l_a[22:3], c_miss ? 3'd0 : (f_k + 3'd1)};
 
 always_ff @(posedge clk) begin
-    m_req <= 1'b0;
     if (req && run && !r_v && !take) begin r_v <= 1'b1; r_a <= addr; end
     if (take) begin
         r_v <= 1'b0;
         l_a <= in_a;
-        l_h0 <= v0[in_set] && tg0_lk == in_a[22:7] && !(st_hit0 && stq_a[6:3] == in_set);
-        l_h1 <= v1[in_set] && tg1_lk == in_a[22:7] && !(st_hit1 && stq_a[6:3] == in_set);
+        l_h0 <= v0[in_set] && tg0_lk == in_a[22:9] && !(st_hit0 && stq_a[8:3] == in_set);
+        l_h1 <= v1[in_set] && tg1_lk == in_a[22:9] && !(st_hit1 && stq_a[8:3] == in_set);
         cs <= C_LOOK;
     end else case (cs)
     C_LOOK:
@@ -108,7 +110,6 @@ always_ff @(posedge clk) begin
             cs <= C_IDLE;
         end else if (!pause) begin
             f_way <= lru[l_set]; f_k <= 3'd0; f_stale <= 1'b0; f_wait <= 1'b1;
-            m_req <= 1'b1;
             if (lru[l_set]) v1[l_set] <= 1'b0; else v0[l_set] <= 1'b0;
             cs <= C_FILL;
         end
@@ -120,16 +121,16 @@ always_ff @(posedge clk) begin
             else       v0[l_set] <= !f_stale;
             lru[l_set] <= !f_way;
             cs <= C_DONE;
-        end else m_req <= 1'b1;
+        end
     end
     C_DONE: cs <= C_IDLE;
     default: cs <= C_IDLE;
     endcase
     // stores: drop the lines; a fill of the line is not kept
-    if (st_hit0) v0[stq_a[6:3]] <= 1'b0;
-    if (st_hit1) v1[stq_a[6:3]] <= 1'b0;
+    if (st_hit0) v0[stq_a[8:3]] <= 1'b0;
+    if (st_hit1) v1[stq_a[8:3]] <= 1'b0;
     if (stq && (cs == C_FILL || cs == C_LOOK) && stq_a[22:3] == l_a[22:3]) f_stale <= 1'b1;
-    if (reset) begin cs <= C_IDLE; v0 <= '0; v1 <= '0; lru <= '0; r_v <= 1'b0; m_req <= 1'b0; end
+    if (reset) begin cs <= C_IDLE; v0 <= '0; v1 <= '0; lru <= '0; r_v <= 1'b0; end
 end
 
 endmodule
