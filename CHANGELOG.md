@@ -5,6 +5,30 @@
 
 ---
 
+## v0.1.1-nbapbp (2026-11-27)
+
+### Cloud FPGA Build (Quartus Prime Lite 17.0.2 — Cyclone V DE10-nano)
+- **Επιτυχές compile & παραγωγή `.rbf`:** Παράχθηκε το έτοιμο bitstream `KonamiHornet_20261127.rbf` (4.633.800 bytes) μέσω GitHub Actions (Run `46035132832`, 37m20s).
+- **Διόρθωση CI workflow** (`.github/workflows/build-rbf.yml`): Εκτέλεση του Quartus 17.0.2 container μέσω `docker run` σε `ubuntu-latest` ώστε να μην υπάρχει ασυμβατότητα glibc με το Node 24 των GitHub Actions.
+- **Συμβατότητα Quartus 17.0.2 SystemVerilog:**
+  - `rtl/board/hornet_sdpram.sv` & `rtl/raster/vraster_tri.svh`: Αφαίρεση του `parameter string`, προσθήκη παραμέτρου `WORD(1)` και `power_up_uninitialized("TRUE")` για καθαρό MLAB synthesis.
+  - `rtl/board/hornet_x76f041.sv`: Μεταφορά τοπικών δηλώσεων στην κορυφή του `always_ff` και `ALTERA_RESERVED_QIS` guard στο `initial` loop του `data_mem`.
+
+### Πραγματικοί Πόροι & Χρονισμός (DE10-nano `5CSEBA6U23I7`)
+- **Logic utilization (ALMs):** `40,375 / 41,910` (96%)
+- **Total RAM Blocks (M10K):** `545 / 553` (99% — 8 ελεύθερα blocks έναντι 553/553 του baseline!)
+- **Total DSP Blocks:** `103 / 112` (92%)
+- **Total registers:** `38,152`
+- **Timing (TimeQuest STA):**
+  - `clk_dsp` (SHARC 48 MHz): `+1.657 ns` (0.000 TNS)
+  - `clk_sys` (64 MHz): `-0.001 ns` (1 ps)
+  - `h2f_user0_clk`: `+2.856 ns` (0.000 TNS)
+  - `sdram_clk_pin`: `+3.745 ns` (0.000 TNS)
+  - `pll_hdmi`: `-0.442 ns` (ίδια τάξη μεγέθους με το upstream MiSTer HDMI scaler `sys/`)
+  - **Hold / Recovery / Removal / Minimum Pulse Width:** 100% θετικά (`0.000 TNS` σε όλα τα ρολόγια).
+
+---
+
 ## v0.1.0-nbapbp (2026-11-27)
 
 ### Νέες Λειτουργίες & Διορθώσεις για NBA Play By Play (`nbapbp`)
