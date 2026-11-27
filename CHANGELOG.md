@@ -5,6 +5,46 @@
 
 ---
 
+## v0.3.0-nbapbp (2026-11-27)
+
+### Επίλυση Slowdown στη Ροή του Αγώνα — Σταθερά 60 FPS Gameplay
+Με cycle-accurate Verilator profiling (πλήρες μοντέλο `hornet_sdram` + `hornet_ddr3`) εντοπίστηκε ότι η αιτία του slowdown στη ροή του αγώνα (ακόμα και με 3 παίκτες στην κάμερα, ενώ στα replays έπαιζε κανονικά) ήταν η συμφόρηση του **PowerPC 403GA** στο SDRAM Port A και στη μικρή 1 KB instruction cache (~11.600 I-Cache misses/frame, >72% όλης της κίνησης του Port A), σε συνδυασμό με αλυσιδωτά άχρηστα texture prefetches στον Voodoo στις περιστραμμένες επιφάνειες του παρκέ.
+
+- **PPC Instruction Cache 1 KB → 4 KB & Zero-Bubble Fills** (`rtl/board/hornet_icache.sv`):
+  - Επέκταση από 16 σε **64 sets × 2 ways × 8 words (4 KB)** (`+2 M10K`).
+  - Combinational `m_req`/`m_addr` σε `C_LOOK` miss και `C_FILL` `m_ack`, εξαλείφοντας `8` χαμένα clocks (bubbles) σε κάθε I-Cache miss.
+- **SDRAM Port A Cache 4 KB → 8 KB, Non-Blocking Write Queue & Προτεραιότητα PPC** (`rtl/mister/hornet_sdram.sv`):
+  - Επέκταση Port A cache σε **256 lines (8 KB)** (`+4 M10K` data + `1 M10K` `u_at` tags, `-2 MLABs`).
+  - Αύξηση της write queue από 4 σε **8 entries** (στο ίδιο 1 MLAB `u_wq`) με per-line conflict tracking (`a_wconf`) ώστε τα read misses του PPC να μην περιμένουν writes σε άλλα lines.
+  - Προτεραιότητα πραγματικών PPC misses (`go_a`) έναντι του speculative read-ahead του SHARC (`b_next`).
+- **Voodoo 512-Tile Cache & Προσαρμοστικός Prefetcher** (`rtl/raster/vraster_tri.svh`):
+  - Ασύμμετρη 512-tile texture cache (`16×32` — `TSB = 4, TTB = 5`, **`-24 M10K`**).
+  - Ανιχνευτής κυρίαρχου άξονα `t` (`t_dom`) στα `q9–q10` (12-bit fixed-point step) + περιορισμός σε 1-row prefetch χωρίς chaining (`!t_dom && !cf_pf`).
+  - Αποτέλεσμα: **-27% DDR3 texture bursts** (`48.620 → 35.600`), **-79% αναμονή πίσω από prefetches** (`250.098 → 52.020` clocks) και **ταχύτερο Voodoo rendering από τα 1024 tiles** (`965.558` vs `977.621` clocks)!
+- **Επαναφορά High-Performance Timing Settings** (`KonamiHornet.qsf`):
+  - Επαναφορά `OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"`, `QII_AUTO_PACKED_REGISTERS NORMAL`, `PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON`, `ALM_REGISTER_PACKING_EFFORT MEDIUM` και `SPEED` optimization σε `hornet_icache` και `hornet_sdram`.
+
+### Επαλήθευση Verilator (`+sdram +ddr3 +ddrlat=15 +ddrbusy=10`)
+- **3D Gameplay (`nbapbp-board2500`, 3 συνεχόμενα frames):**
+  - **PPC:** από καθυστέρηση `-102` γραμμών (30 FPS) → τερματισμός στη **γραμμή 352–356** (**+66 έως +70 γραμμές περιθώριο → 60 FPS**).
+  - **SHARC / Voodoo:** τερματισμός στη **γραμμή 373–376** (**+46 έως +49 γραμμές περιθώριο**).
+  - `0 / 196.608` pixel differences στο frame 1, `0` σφάλματα SDRAM, κανονικό `swapbufferCMD` σε κάθε frame.
+- **Title Screen (`nbapbp-board1800`, 2 frames):** `0 / 196.608` pixel differences, `0` σφάλματα SDRAM.
+
+### Cloud FPGA Build Results (Quartus Prime Lite 17.0.2 — Run `46073302113`, 53m34s)
+- **Έτοιμο bitstream:** `KonamiHornet_20261127.rbf` (4.680.592 bytes)
+- **Logic utilization (ALMs):** `41,442 / 41,910` (**99%**), **Total registers:** `38,778` (`-2,040` vs `v0.2.0`)
+- **Total RAM Blocks (M10K):** `553 / 553` (**100%**, `4,533,750 / 5,662,720` bits = 80%)
+- **Total DSP Blocks:** `103 / 112` (**92%**)
+- **Timing (TimeQuest STA):**
+  - **`clk_sys` (64 MHz):** **`-0.029 ns`** (`TNS -0.379` — τεράστια βελτίωση από `-2.061 ns / TNS -50.900`!)
+  - **`clk_dsp` (SHARC 48 MHz):** **`+1.364 ns`** (`0.000 TNS`)
+  - **`h2f_user0_clk` / `sdram_clk_pin`:** `+1.951 ns` / `+3.745 ns` (`0.000 TNS`)
+  - **`pll_hdmi`:** `-0.674 ns` (βελτίωση από `-0.813 ns`)
+  - **Hold / Recovery / Removal / Min Pulse Width:** 100% θετικά (`0.000 TNS` σε όλα τα ρολόγια).
+
+---
+
 ## v0.2.0-nbapbp (2026-11-27)
 
 ### Διορθώσεις από την 1η Δοκιμή σε Πραγματικό MiSTer DE10-nano
