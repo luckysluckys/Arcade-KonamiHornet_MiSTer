@@ -306,7 +306,7 @@ hornet_rtc u_rtc (
 );
 
 // K033906 RAM: 256 words, the SHARC's; read the clock after its address (XS_ONE)
-(* ramstyle = "MLAB" *) logic [31:0] kram [256];
+logic [31:0] kram [256];
 logic [31:0] kram_q;
 logic        kram_we;
 logic [7:0]  kram_a;
