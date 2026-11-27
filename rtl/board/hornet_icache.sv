@@ -34,7 +34,7 @@ module hornet_icache (
 );
 
 // address: tag [22:7], set [6:3], word [2:0]
-logic [15:0] tg0 [16], tg1 [16];
+(* ramstyle = "MLAB" *) logic [15:0] tg0 [16], tg1 [16];
 logic [15:0] v0, v1;
 logic [15:0] lru;                       // the way to fill next in each set
 logic [31:0] q0, q1;
@@ -67,19 +67,19 @@ always_ff @(posedge clk) begin stq <= st && !reset; stq_a <= st_addr; end
 wire         st_hit0 = stq && v0[stq_a[6:3]] && tg0[stq_a[6:3]] == stq_a[22:7];
 wire         st_hit1 = stq && v1[stq_a[6:3]] && tg1[stq_a[6:3]] == stq_a[22:7];
 
-// the ways' words in block RAM: port A the fill's writes, port B the lookups
+// the ways' words in MLAB simple dual-port RAM: port A the fill's writes, port B the lookups
 logic        f_we;
 logic [6:0]  f_wa;
 always_comb begin
     f_we = cs == C_FILL && m_ack;
     f_wa = {l_set, f_k};
 end
-hornet_dpram #(.AW(7), .DW(32), .WORD(1)) u_w0 (.clk,
-    .a_addr(f_wa), .a_be({4{f_we && !f_way}}), .a_wdata(m_rdata), .a_rdata(),
-    .b_addr(rd_a), .b_be(4'h0), .b_wdata(32'h0), .b_rdata(q0));
-hornet_dpram #(.AW(7), .DW(32), .WORD(1)) u_w1 (.clk,
-    .a_addr(f_wa), .a_be({4{f_we && f_way}}), .a_wdata(m_rdata), .a_rdata(),
-    .b_addr(rd_a), .b_be(4'h0), .b_wdata(32'h0), .b_rdata(q1));
+hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("MLAB"), .WORD(1)) u_w0 (.clk,
+    .a_addr(f_wa), .a_be({4{f_we && !f_way}}), .a_wdata(m_rdata),
+    .b_addr(rd_a), .b_rdata(q0));
+hornet_sdpram #(.AW(7), .DW(32), .RAM_TYPE("MLAB"), .WORD(1)) u_w1 (.clk,
+    .a_addr(f_wa), .a_be({4{f_we && f_way}}), .a_wdata(m_rdata),
+    .b_addr(rd_a), .b_rdata(q1));
 
 assign rdata = cs == C_DONE ? f_word : l_h1 ? q1 : q0;
 assign m_addr = {l_a[22:3], f_k};

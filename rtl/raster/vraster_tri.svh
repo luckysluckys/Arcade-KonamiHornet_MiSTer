@@ -606,7 +606,7 @@ assign io_memFbColorRead_writeData = 32'h0;
 // about 22 bits; s32(i * 256 / W) = (|i| >> 8) y >> (71 - lz) with the signs (MAME: doubles;
 // docs/HACKS.md).
 
-localparam int TCB = 4;                                // texture cache slot bits a coordinate (256 tiles)
+localparam int TCB = 5;                                // texture cache slot bits a coordinate (1024 tiles)
 localparam int TSW = 2 * TCB;
 
 logic        stall;                                    // a cache fill is under way

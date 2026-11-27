@@ -52,7 +52,7 @@ always_ff @(posedge clk) clocks <= clocks + 1'd1;
 wire  [31:0] us = clocks[37:6];
 
 // the PPC's writes, queued: a command is five writes in a quarter of a microsecond
-logic [43:0] q [16];                        // {us, register, data}
+(* ramstyle = "MLAB" *) logic [43:0] q [16]; // {us, register, data}
 logic [3:0]  q_wp, q_rp;
 wire         q_empty = q_wp == q_rp;
 always_ff @(posedge clk) begin

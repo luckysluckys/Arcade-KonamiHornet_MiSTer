@@ -170,9 +170,9 @@ logic [3:0]  w_be;
 logic        b_wack;                    // port B's write is done
 
 // port A's writes, acknowledged when queued (port A's cache, below), written in order
-logic [22:0] wq_a [4];
+(* ramstyle = "logic" *) logic [22:0] wq_a [4];
 logic [3:0]  wq_be [4];
-logic [31:0] wq_d [4];
+(* ramstyle = "logic" *) logic [31:0] wq_d [4];
 logic [1:0]  wq_r, wq_w;
 logic [2:0]  wq_n;
 logic        wq_push;
@@ -299,7 +299,7 @@ wire fl_keep = !fl_stale;
 // before the second arrives. Only the PPC writes port A's memories, so the lines stay current;
 // flush (the board's reset, which the download comes under) empties the cache.
 
-logic [12:0]  at [128];                 // tags: a_addr[22:10]
+(* ramstyle = "MLAB" *) logic [12:0]  at [128]; // tags: a_addr[22:10]
 logic [127:0] a_val;
 logic [12:0]  at_q;
 logic         av_q;
@@ -319,11 +319,11 @@ assign wq_push = a_wgo;
 
 genvar gk;
 generate for (gk = 0; gk < 4; gk++) begin : g_al
-    hornet_dpram #(.AW(8), .DW(32)) u_al (.clk,
+    hornet_sdpram #(.AW(8), .DW(32)) u_al (.clk,
         .a_addr(a_fdv ? {fl_line[6:0], fl_dh} : {a_idx, a_addr[2]}),
         .a_be(a_fdv ? 4'hF : (a_upd && a_addr[1:0] == 2'(gk)) ? a_be : 4'h0),
-        .a_wdata(a_fdv ? fl_data[32*gk +: 32] : a_wdata), .a_rdata(),
-        .b_addr({a_idx, a_addr[2]}), .b_be(4'h0), .b_wdata(32'h0), .b_rdata(aw_q[gk]));
+        .a_wdata(a_fdv ? fl_data[32*gk +: 32] : a_wdata),
+        .b_addr({a_idx, a_addr[2]}), .b_rdata(aw_q[gk]));
 end endgenerate
 
 always_ff @(posedge clk) begin
@@ -355,7 +355,7 @@ end
 // ------------------------------------------------------------------------------------------
 
 logic [127:0] cd [256];                 // {index, half}: four words
-logic [8:0]   ct [128];                 // tags
+(* ramstyle = "MLAB" *) logic [8:0]   ct [128]; // tags
 logic [127:0] c_valid;
 logic [127:0] cd_q;
 logic [8:0]   ct_q;
