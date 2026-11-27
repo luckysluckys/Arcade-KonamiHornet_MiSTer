@@ -25,22 +25,9 @@ jobs:
   build-rbf:
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    container:
-      image: theypsilon/quartus-lite-c5:17.0.2.docker0
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Locate Quartus tools
-        id: qbin
-        run: |
-          QBIN=""
-          for d in /opt/intelFPGA_lite/17.0/quartus/bin /opt/intelFPGA_lite/quartus/bin /opt/altera/17.0/quartus/bin /usr/local/bin; do
-            if [ -x "$d/quartus_sh" ]; then QBIN="$d"; break; fi
-          done
-          if [ -z "$QBIN" ]; then QBIN="$(dirname "$(which quartus_sh)")"; fi
-          echo "Using Quartus at: $QBIN"
-          echo "QBIN=$QBIN" >> "$GITHUB_ENV"
 
       - name: Set Fitter Seed
         run: |
@@ -48,11 +35,20 @@ jobs:
           sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${SEED}/" KonamiHornet.qsf
           echo "Fitter SEED set to ${SEED}"
 
-      - name: Compile KonamiHornet for DE10-nano
+      - name: Compile KonamiHornet in Quartus 17.0.2 container
         run: |
           mkdir -p output_files
-          "$QBIN/quartus_sh" -t sys/build_id.tcl x KonamiHornet KonamiHornet
-          "$QBIN/quartus_sh" --flow compile KonamiHornet -c KonamiHornet 2>&1 | tee output_files/build.log
+          docker run --rm -v "$PWD:/work" -w /work theypsilon/quartus-lite-c5:17.0.2.docker0 bash -lc '
+            set -euo pipefail
+            QBIN=""
+            for d in /opt/intelFPGA_lite/17.0/quartus/bin /opt/intelFPGA_lite/quartus/bin /opt/altera/17.0/quartus/bin /usr/local/bin; do
+              if [ -x "$d/quartus_sh" ]; then QBIN="$d"; break; fi
+            done
+            if [ -z "$QBIN" ]; then QBIN="$(dirname "$(which quartus_sh)")"; fi
+            echo "Using Quartus at: $QBIN"
+            "$QBIN/quartus_sh" -t sys/build_id.tcl x KonamiHornet KonamiHornet
+            "$QBIN/quartus_sh" --flow compile KonamiHornet -c KonamiHornet 2>&1 | tee output_files/build.log
+          '
 
       - name: Report Resource Usage and Timing
         if: always()

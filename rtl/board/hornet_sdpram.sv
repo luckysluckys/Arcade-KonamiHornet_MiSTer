@@ -7,7 +7,8 @@
 module hornet_sdpram #(
     parameter int AW = 7,
     parameter int DW = 64,              // a multiple of 8
-    parameter string RAM_TYPE = "M10K"
+    parameter     RAM_TYPE = "M10K",
+    parameter bit WORD = 0              // whole-word writes only (no byte enables)
 ) (
     input  logic            clk,
     input  logic [AW-1:0]   a_addr,
@@ -32,15 +33,16 @@ module hornet_sdpram #(
         .lpm_type("altsyncram"),
         .numwords_a(1 << AW), .widthad_a(AW), .width_a(DW),
         .numwords_b(1 << AW), .widthad_b(AW), .width_b(DW),
-        .width_byteena_a(DW / 8), .byte_size(8),
+        .width_byteena_a(WORD ? 1 : DW / 8), .byte_size(8),
         .outdata_reg_b("UNREGISTERED"), .address_reg_b("CLOCK0"),
         .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
         .clock_enable_output_b("BYPASS"), .outdata_aclr_b("NONE"),
         .read_during_write_mode_mixed_ports("DONT_CARE"),
-        .power_up_uninitialized("FALSE")
+        .power_up_uninitialized(RAM_TYPE == "MLAB" ? "TRUE" : "FALSE")
     ) u_ram (
         .clock0(clk),
-        .address_a(a_addr), .data_a(a_wdata), .wren_a(|a_be), .byteena_a(a_be),
+        .address_a(a_addr), .data_a(a_wdata), .wren_a(|a_be),
+        .byteena_a(WORD ? {(DW/8){1'b1}} : a_be),
         .address_b(b_addr), .q_b(b_rdata),
         .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
         .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1),

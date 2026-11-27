@@ -148,10 +148,18 @@ endfunction
 initial begin
     rtr[0] = 8'h19; rtr[1] = 8'h55; rtr[2] = 8'hAA; rtr[3] = 8'h55;
     for (int i = 0; i < 8; i++) begin wpw[i] = 8'h00; rpw[i] = 8'h00; cpw[i] = 8'h00; cfg[i] = 8'h00; end
+`ifndef ALTERA_RESERVED_QIS
     for (int i = 0; i < 512; i++) data_mem[i] = 8'h00;
+`endif
 end
 
-always_ff @(posedge clk) begin
+always_ff @(posedge clk) begin : x76_fsm
+    logic       cur_cs, cur_scl, cur_sdaw;
+    state_t     st;
+    logic [7:0] sh, by, cmd_n, addr_n, rval;
+    logic [3:0] bi, bcr;
+    logic       sdar_n, pw_ok_n, locked_all, locked_noncfg, ok, eq;
+
     // Sequential 8-byte writeback progress
     if (wb_active) begin
         if (wb_idx == 3'd7) wb_active <= 1'b0;
@@ -189,12 +197,6 @@ always_ff @(posedge clk) begin
         // 2. write_rst, write_sda, write_scl (sysreg_w[4] bits 2, 1, 0)
         // Executed in MAME's exact order: rst -> sda -> scl
         if (io_we) begin
-            logic       cur_cs, cur_scl, cur_sdaw;
-            state_t     st;
-            logic [7:0] sh, by, cmd_n, addr_n;
-            logic [3:0] bi;
-            logic       sdar_n, pw_ok_n;
-
             cur_cs   = cs_we ? cs_in : m_cs;
             cur_scl  = m_scl;
             cur_sdaw = m_sdaw;
@@ -251,7 +253,6 @@ always_ff @(posedge clk) begin
                 end else if (st == ST_READ_DATA || st == ST_READ_CFG_REGS) begin
                     if (!cur_scl && scl_in) begin
                         if (bi < 4'd8) begin
-                            logic [7:0] rval;
                             if (bi == 4'd0) begin
                                 // dm_q holds data_mem[data_off] from the previous clock
                                 rval = (st == ST_READ_DATA) ? dm_q : cfg[by[2:0]];
@@ -281,8 +282,6 @@ always_ff @(posedge clk) begin
                                 st = ST_LOAD_ADDR;
                             end
                             ST_LOAD_ADDR: begin
-                                logic [3:0] bcr;
-                                logic locked_all, locked_noncfg;
                                 addr_n = sh;
                                 locked_all    = cfg[2][2] && (cfg[3] == cfg[4]) && (cfg[2][7:6] == 2'b10);
                                 locked_noncfg = cfg[2][2] && (cfg[3] == cfg[4]) && (cfg[2][7:6] != 2'b10);
@@ -317,7 +316,6 @@ always_ff @(posedge clk) begin
                             ST_LOAD_PW: begin
                                 m_wbuf[by[2:0]] <= sh;
                                 if (by == 8'd7) begin
-                                    logic ok;
                                     ok = (sh == pw_byte(cmd_n, addr_n, 3'd7));
                                     for (int k = 0; k < 7; k++)
                                         if (m_wbuf[k] != pw_byte(cmd_n, addr_n, 3'(k))) ok = 1'b0;
@@ -358,7 +356,6 @@ always_ff @(posedge clk) begin
                             ST_PROG_WPW, ST_PROG_RPW, ST_PROG_CPW: begin
                                 m_pw_tmp[by[3:0]] <= sh;
                                 if (by == 8'd15) begin
-                                    logic eq;
                                     eq = (m_pw_tmp[7] == sh);
                                     for (int k = 0; k < 7; k++)
                                         if (m_pw_tmp[k] != m_pw_tmp[k + 8]) eq = 1'b0;

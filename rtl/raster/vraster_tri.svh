@@ -499,9 +499,9 @@ logic [PW-1:0] par_q;
 logic [47:0] wrow_q;
 logic [SB-1:0] px_nx, wr_nx;
 logic [20:0] rd_crw, rd_zrw;
-hornet_sdpram #(.AW(SB), .DW(PW), .RAM_TYPE("MLAB")) u_par (.clk, .a_addr(rd_set), .a_be({(PW / 8){sd_take}}),
+hornet_sdpram #(.AW(SB), .DW(PW), .RAM_TYPE("MLAB"), .WORD(1)) u_par (.clk, .a_addr(rd_set), .a_be({(PW / 8){sd_take}}),
     .a_wdata(PW'({sd_scry, sd_a, sd_w, sd_s, sd_t})), .b_addr(px_nx), .b_rdata(par_q));
-hornet_sdpram #(.AW(SB), .DW(48), .RAM_TYPE("MLAB")) u_wrow (.clk, .a_addr(rd_set), .a_be({6{sd_take}}),
+hornet_sdpram #(.AW(SB), .DW(48), .RAM_TYPE("MLAB"), .WORD(1)) u_wrow (.clk, .a_addr(rd_set), .a_be({6{sd_take}}),
     .a_wdata(48'({sd_crow, sd_zrow})), .b_addr(wr_nx), .b_rdata(wrow_q));
 always_ff @(posedge clk) if (sd_take) begin rd_crw <= sd_crow; rd_zrw <= sd_zrow; end
 wire [20:0] wr_crw = wrow_q[41:21], wr_zrw = wrow_q[20:0];
