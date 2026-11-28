@@ -209,7 +209,7 @@ always_ff @(posedge clk) begin
     if (reset) begin s_wp <= '0; s_rp <= '0; r_wp <= '0; r_rp <= '0; ms <= M_IDLE; m_k <= '0; end
 end
 
-// the on-chip FIFO; full and room registered from the pointers' next values
+// the on-chip FIFO with read-ahead f_q/f_qv; full and room registered from the pointers' next values
 always_ff @(posedge clk) begin
     logic [FIFO_AW:0] wp, rp;
     wp = f_wp; rp = f_rp;
@@ -217,9 +217,10 @@ always_ff @(posedge clk) begin
         fifo[f_wp[FIFO_AW-1:0]] <= o_data;
         wp = f_wp + 1'd1;
     end
-    f_q <= fifo[f_rp[FIFO_AW-1:0]];
     if (f_pop) rp = f_rp + 1'd1;
-    if (reset) begin wp = '0; rp = '0; end
+    f_q <= fifo[rp[FIFO_AW-1:0]];
+    if (reset) begin wp = '0; rp = '0; f_qv <= 1'b0; end
+    else f_qv <= (rp != f_wp);
     f_wp <= wp; f_rp <= rp;
     f_full <= (wp - rp) == (FIFO_AW + 1)'(1 << FIFO_AW);
     f_room <= (wp - rp) <= (FIFO_AW + 1)'((1 << FIFO_AW) - 16);
@@ -269,7 +270,8 @@ cstate_t cs;
 logic [21:0] c_addr;
 logic [31:0] c_data;
 logic        fill_done, tri_done;
-logic        drain_pend;              // the last triangle's spans are still in the pipeline (vraster_tri)
+logic        drain_pend;              // full drain: spans_idle && fill_idle && !sd_v (fill/swap/texw/status)
+logic        px_drain;                // pixel pipeline / texture fill active (state register changes)
 logic        fill_go, tri_go;
 logic [21:0] texw_a;                    // a texture write's byte address
 logic [31:0] c_m4, c_m12;               // c_data's float magnitude as x.4, x.12, 32.32
@@ -292,6 +294,46 @@ function automatic logic [7:0] reg_of(input logic [21:0] a);
     return r;
 endfunction
 
+// Returns 1 if a state register write writes the exact value already held (a no-op that needs no drain)
+function automatic logic reg_same(input logic [7:0] r, input logic [3:0] c, input logic [31:0] d);
+    logic        v, eq;
+    logic [31:0] cur;
+    v = 1'b1; eq = 1'b0; cur = 32'h0;
+    case (r)
+    8'h41: cur = fbzColorPath;
+    8'h42: cur = fogMode;
+    8'h43: cur = alphaMode;
+    8'h44: cur = fbzMode;
+    8'h46: cur = clipLR;
+    8'h47: cur = clipTB;
+    8'h4c: cur = zaColor;
+    8'h4d: cur = chromaKey;
+    8'h51: cur = color0;
+    8'h52: cur = color1;
+    8'hc0: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = textureMode;
+    8'hc1: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = tLOD;
+    8'hc3: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = texBaseAddr;
+    default: v = 1'b0;
+    endcase
+    return eq || (v && (d == cur));
+endfunction
+
+// Fast command fetch: f_q is already valid when f_qv is set, so simple register writes pipeline
+// straight into the next entry (1 clock for non-float registers, 2 clocks for float registers).
+// State registers only wait for px_drain (pixel pipeline + texture fill, NOT the span writer),
+// and redundant writes of the same value bypass px_drain completely.
+wire [7:0] c_reg = reg_of(c_addr);
+wire       c_noop = (c_addr < 22'h100000) && reg_same(c_reg, c_addr[11:8], c_data);
+wire       c_needs_full = (c_addr >= 22'h200000) || (c_addr < 22'h100000 && (c_reg == 8'h49 || c_reg == 8'h4a));
+wire       f_is_float = f_q[53:32] < 22'h100000 && f_q[39:32] >= 8'h22 && f_q[39:32] <= 8'h3f;
+wire       c_exec_go = (cs == C_EXEC) && (c_needs_full ? !drain_pend
+                                                       : (!px_drain || c_noop || (c_addr < 22'h100000 && tri_reg(c_reg))));
+wire       c_exec_hold = (c_addr >= 22'h200000 && (c_addr - 22'h200000) < 22'h80000) ||
+                         (c_addr < 22'h100000 && ((c_reg == 8'h49 && (fbzMode[9] || (fbzMode[10] && aux_ok))) ||
+                                                  (c_reg == 8'h4a && c_data[0]) ||
+                                                  c_reg == 8'h20 || c_reg == 8'h40 || (c_reg >= 8'hc0 && !c_noop)));
+wire       f_take = f_qv && !lod_busy && (cs == C_IDLE || (c_exec_go && !c_exec_hold));
+
 always_ff @(posedge clk) begin
     logic swap_now, swap_in;
     swap_now = 1'b0;
@@ -303,7 +345,10 @@ always_ff @(posedge clk) begin
         vbl_count <= 8'd0; swap_wait <= 1'b0; swaps_pending <= 3'd0;
     end else begin
         case (cs)
-        C_IDLE: if (!f_empty && !lod_busy) cs <= C_LOAD;    // f_q is valid the clock after
+        C_IDLE: if (f_take) begin
+            c_addr <= f_q[53:32]; c_data <= f_q[31:0];
+            cs <= f_is_float ? C_CONV : C_EXEC;
+        end
         C_LOAD: begin
             c_addr <= f_q[53:32]; c_data <= f_q[31:0];
             cs <= C_CONV;
@@ -312,9 +357,9 @@ always_ff @(posedge clk) begin
             c_m4 <= fmag32(c_data, 4); c_m12 <= fmag32(c_data, 12); c_m32 <= fmag64(c_data, 32);
             cs <= C_EXEC;
         end
-        C_EXEC: if (!drain_pend || (c_addr < 22'h100000 && tri_reg(reg_of(c_addr)))) begin
+        C_EXEC: if (c_exec_go) begin
             logic [7:0] r;
-            r = reg_of(c_addr);
+            r = c_reg;
             cs <= C_IDLE;
             if (c_addr >= 22'h200000) begin
                 // texture memory (internal_texture_w): TMU 0 only
@@ -349,6 +394,10 @@ always_ff @(posedge clk) begin
                 default: ;
                 endcase
             end
+            if (f_take) begin
+                c_addr <= f_q[53:32]; c_data <= f_q[31:0];
+                cs <= f_is_float ? C_CONV : C_EXEC;
+            end
         end
         C_ADJ: begin
             adj_a <= (adj_ay + adj_ax) >>> 4; adj_w <= (adj_wy + adj_wx) >>> 4;
@@ -369,9 +418,6 @@ always_ff @(posedge clk) begin
         default: cs <= C_IDLE;
         endcase
 
-        sub_dx <= 5'sd8 - $signed({1'b0, vAx[3:0]});
-        sub_dy <= 5'sd8 - $signed({1'b0, vAy[3:0]});
-
         // vblank start (MAME vblank_start): count, then swap if one is due
         vbl_q <= io_vRetrace;
         if (io_vRetrace && !vbl_q) begin
@@ -390,7 +436,9 @@ always_ff @(posedge clk) begin
         else if (!swap_in && swap_now && swaps_pending != 0) swaps_pending <= swaps_pending - 3'd1;
     end
 end
-assign f_pop = cs == C_LOAD;
+assign sub_dx = 5'sd8 - $signed({1'b0, vAx[3:0]});
+assign sub_dy = 5'sd8 - $signed({1'b0, vAy[3:0]});
+assign f_pop = f_take;
 
 function automatic logic [1:0] next_buf(input logic [1:0] b);
     next_buf = (b == (rgb2_ok ? 2'd2 : 2'd1)) ? 2'd0 : b + 2'd1;

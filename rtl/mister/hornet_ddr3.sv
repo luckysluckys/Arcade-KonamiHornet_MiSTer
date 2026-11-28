@@ -150,6 +150,12 @@ function automatic logic [7:0] beats(input logic [31:0] a, input logic [10:0] n)
     return 8'((11'(a[2]) + n + 11'd1) >> 1);
 endfunction
 
+// Anti-bufferbloat: low-priority reads (fbar/fbcr/ring) are only picked while the DDR3 read queue
+// stays shallow (<=48 beats and <5 tags), keeping read latency low for stalling texture fills (PRI)
+// and video scanout (N-1). Writes are always eligible.
+wire [4:0] tq_used = tq_wp - tq_rp;
+wire       low_rd_ok = (r_out <= (RAW+2)'(48)) && (tq_used < 5'd5);
+
 // the next master: N-1 first, then PRI, then from rr round. A read is accepted when it is chosen
 // (its address and count are taken then), so a master's request when its last command ends is
 // already its next
@@ -159,7 +165,9 @@ always_comb begin
     logic found;
     logic [MW-1:0] k;
     logic [N-1:0] req;
-    req = m_read | m_write;
+    req = m_write | (low_rd_ok ? m_read : '0);
+    req[N-1] = m_read[N-1] | m_write[N-1];
+    if (PRI >= 0) req[PRI] = m_read[PRI] | m_write[PRI];
     found = 1'b0; k = '0;
     if (req[N-1]) begin found = 1'b1; k = MW'(N - 1); end
     else if (PRI >= 0 && req[PRI]) begin found = 1'b1; k = MW'(PRI); end
@@ -172,18 +180,23 @@ always_comb begin
     pick_v = found; pick = k;
 end
 
-wire  rd_room = int'(r_out) + int'(beats(c_addr, c_burst)) <= (1 << RAW) && tq_wp - tq_rp < 5'd15;
+wire  rd_room = int'(r_out) + int'(beats(c_addr, c_burst)) <= (1 << RAW) && tq_used < 5'd15;
 wire  rd_go = as == A_CMD && !drain && c_rd && rd_room;     // a read issued: its tag, its credits
 
 // the command ends this clock: a read on the port, or a write burst's last beat leaving
 wire  c_end = (as == A_RD && !DDRAM_BUSY) || (as == A_WR && w_out && !DDRAM_BUSY && b_left == 8'd1);
 wire  take = (as == A_IDLE || c_end) && pick_v && !drain;
-// a command goes to the port as it is chosen, without A_CMD: a write, or a read of 128 words or
-// fewer with 64 beats of FIFO room and a tag free (the rest wait in A_CMD for room)
-logic [N-1:0] m_small;
-always_comb for (int k = 0; k < N; k++) m_small[k] = m_burst[k] <= 11'd128;
-wire  rd_fit = int'(r_out) <= (1 << RAW) - 64 && tq_wp - tq_rp < 5'd15;
-wire  go_now = take && (m_write[pick] || (m_small[pick] && rd_fit));
+// a command goes to the port as it is chosen, without A_CMD: a write, or a read that fits in the
+// return FIFO (small <=32 words needs 16 beats; medium <=128 words needs 64 beats)
+logic [N-1:0] m_tiny, m_small;
+always_comb for (int k = 0; k < N; k++) begin
+    m_tiny[k]  = m_burst[k] <= 11'd32;
+    m_small[k] = m_burst[k] <= 11'd128;
+end
+wire  tq_room = tq_used < 5'd15;
+wire  rd_fit = tq_room && ((m_tiny[pick] && int'(r_out) <= (1 << RAW) - 16) ||
+                           (m_small[pick] && int'(r_out) <= (1 << RAW) - 64));
+wire  go_now = take && (m_write[pick] || rd_fit);
 wire  rd_now = go_now && m_read[pick];
 wire [7:0] p_beats = beats(m_addr[pick], m_burst[pick]);
 

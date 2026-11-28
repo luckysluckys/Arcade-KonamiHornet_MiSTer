@@ -267,6 +267,7 @@ assign mop_a = (ts == T_ROW0) ? y_cur - ayi : $signed({2'b0, sx0}) - axi;
 
 // span descriptor handed to the reader
 logic        sd_v;
+logic [1:0]  sd_tid;
 logic [9:0]  sd_x0, sd_x1;
 logic [20:0] sd_crow, sd_zrow;
 logic [9:0]  sd_scry;
@@ -279,14 +280,17 @@ logic        sd_take;                                  // the reader takes it th
 // the emit's clock, when the row's parameters step as well)
 logic        e_v, e_last;                              // pending; the row's last part
 logic [9:0]  e_x0, e_x1, e_sy;
-wire         emit_now = e_v && !mv1 && !mv_q && (!sd_v || sd_take) && !drain_pend;
+logic [1:0]  tri_id;                                   // increments on every triangle (2-slot ping-pong)
+logic [1:0]  slot_busy;                                // ping-pong gradient slot still in use by an older triangle
+wire         emit_now = e_v && !mv1 && !mv_q && (!sd_v || sd_take) && !slot_busy[tri_id[0]];
 wire         span_hold = ts == T_SPAN && e_v && !emit_now;
 assign       span_go = ts == T_SPAN && !span_hold && !(cx0 >= cx1 || row_skip);
-// the pipeline's x-gradients, taken at each emit (the registers may hold the next triangle's)
-logic signed [31:0] px_dadx;
-logic signed [63:0] px_dwdx, px_dsdx, px_dtdx;
+// two ping-pong copies of the pipeline's x-gradients so consecutive same-state triangles overlap
+logic signed [31:0] px_dadx [2];
+logic signed [63:0] px_dwdx [2], px_dsdx [2], px_dtdx [2];
 
 logic        spans_idle;                               // no set busy, pipeline empty
+logic        px_idle;                                  // no set in read/ready/proc, pipeline empty
 logic        fill_idle;                                // the texture fill engine idle
 
 always_ff @(posedge clk) begin
@@ -300,12 +304,12 @@ always_ff @(posedge clk) begin
         sp_a <= r_a + 32'(mprod_q[0]); sp_w <= r_w + mprod_q[1];
         sp_s <= r_s + mprod_q[2]; sp_t <= r_t + mprod_q[3];
     end
-    if (drain_pend && spans_idle && fill_idle && !sd_v) drain_pend <= 1'b0;
     if (emit_now) begin
         logic [20:0] rb;
         rb = 21'(e_sy * rowpix) << 1;
-        px_dadx <= dAdX; px_dwdx <= dWdX; px_dsdx <= dSdX; px_dtdx <= dTdX;
-        sd_v <= 1'b1;
+        px_dadx[tri_id[0]] <= dAdX; px_dwdx[tri_id[0]] <= dWdX;
+        px_dsdx[tri_id[0]] <= dSdX; px_dtdx[tri_id[0]] <= dTdX;
+        sd_v <= 1'b1; sd_tid <= tri_id;
         sd_x0 <= e_x0; sd_x1 <= e_x1; sd_scry <= e_sy;
         sd_crow <= rgboffs[fbzMode[15:14] == 2'd0 ? frontbuf : backbuf] + rb;
         sd_zrow <= auxoffs + rb;
@@ -314,10 +318,11 @@ always_ff @(posedge clk) begin
         // the row's parameters step once its last span has its products
         if (e_last) begin r_a <= r_a + dAdY; r_w <= r_w + dWdY; r_s <= r_s + dSdY; r_t <= r_t + dTdY; end
     end
-    if (reset) begin ts <= T_IDLE; sd_v <= 1'b0; e_v <= 1'b0; drain_pend <= 1'b0; end
+    if (reset) begin ts <= T_IDLE; sd_v <= 1'b0; e_v <= 1'b0; tri_id <= 2'd0; end
     else case (ts)
     T_IDLE: if (tri_go) begin
         logic signed [15:0] ax, ay, bx, by, cx, cy;
+        tri_id <= tri_id + 2'd1;
         ax = vAx; ay = vAy; bx = vBx; by = vBy; cx = vCx; cy = vCy;
         if (by < ay) begin {ax, bx} = {bx, ax}; {ay, by} = {by, ay}; end
         if (cy < by) begin
@@ -444,7 +449,7 @@ always_ff @(posedge clk) begin
         x13 <= x13 + 44'(slope13); x12 <= x12 + 44'(slope12); x23 <= x23 + 44'(slope23);
         ts <= T_LINE;
     end
-    T_DRAIN: if (!sd_v && !e_v) begin tri_done <= 1'b1; drain_pend <= 1'b1; ts <= T_IDLE; end
+    T_DRAIN: if (!sd_v && !e_v) begin tri_done <= 1'b1; ts <= T_IDLE; end
     default: ts <= T_IDLE;
     endcase
 end
@@ -472,6 +477,9 @@ function automatic logic [SB-3:0] lb_part(input logic [SB-1:0] k);
 endfunction
 sstate_t     st [NSET];
 logic [9:0]  s_x0 [NSET], s_x1 [NSET];
+logic [8:0]  s_sy [NSET];
+logic [1:0]  s_tid [NSET];
+logic [NSET-1:0] s_wc, s_wz;                           // latched fbzMode[9] / fbzMode[10]&&aux_ok per set
 logic [SB-1:0] rd_set, px_set, wr_set;                 // next set for each stage, in turn
 
 // RAM ports: A writes (reader beats, pipeline pixels), B reads (pipeline, writer); colour and
@@ -515,9 +523,13 @@ wire [20:0] wr_crw = wrow_q[41:21], wr_zrw = wrow_q[20:0];
 typedef enum logic [0:0] { R_IDLE, R_REQ } rstate_t;
 rstate_t     rs;
 logic        rz_iss, rc_iss;                           // this span's requests are accepted
-logic [SB-1:0] zd_set, cd_set;                           // the set each port's data is for
+logic [SB-1:0] cq [16], zq [16];                       // sets with outstanding colour/depth reads
+logic [4:0]  cq_wp, cq_rp, zq_wp, zq_rp;
+wire  [SB-1:0] zd_set = zq[zq_rp[3:0]];                // the set each port's data is for
+wire  [SB-1:0] cd_set = cq[cq_rp[3:0]];
 logic [8:0]  zd_n, cd_n;                               // the next word, from the span's first
 logic [NSET-1:0] zdn, cdn;                             // a set's depth, colour rows are in
+logic [NSET-1:0] set_any_ok;                           // at least one pixel passed in the set
 
 // a set's first and last word (comb arrays: Quartus 17 fails on a function reading s_x0[k][9:1])
 logic [8:0]  sw0 [NSET], sw1 [NSET];
@@ -528,45 +540,73 @@ always_comb
         rw0[k] = {sw0[k][8:1], 1'b0}; rw1[k] = {sw1[k][8:1], 1'b1};
     end
 
+// Per-scanline RAW hazard check across different triangles + ping-pong gradient slot occupancy
+logic sy_haz;
+always_comb begin
+    logic [1:0] tk;
+    sy_haz = 1'b0;
+    slot_busy = 2'b00;
+    for (int k = 0; k < NSET; k++) begin
+        tk = s_tid[k];
+        if (st[k] != S_FREE && tk != sd_tid && s_sy[k] == sd_scry[8:0]) sy_haz = 1'b1;
+        if ((st[k] == S_READ || st[k] == S_READY || st[k] == S_PROC) && tk != tri_id)
+            slot_busy[tk[0]] = 1'b1;
+    end
+    if (sd_v && sd_tid != tri_id) slot_busy[sd_tid[0]] = 1'b1;
+end
+
+wire need_cr = alphaMode[4];                           // colour read needed only for alpha blend
+wire need_zr = fbzMode[4];                             // depth read needed only for depth test
 wire zd_v = io_memFbAuxRead_readDataValid;
 wire cd_v = io_memFbColorRead_readDataValid;
 wire zacc = rs == R_REQ && !rz_iss && io_memFbAuxRead_waitRequestn;
 wire cacc = rs == R_REQ && !rc_iss && io_memFbColorRead_waitRequestn;
 
-assign sd_take = rs == R_IDLE && sd_v && st[rd_set] == S_FREE;
+assign sd_take = rs == R_IDLE && sd_v && st[rd_set] == S_FREE && !sy_haz;
 
 always_ff @(posedge clk) begin
     if (reset) begin
-        rs <= R_IDLE; rd_set <= '0; zd_set <= '0; cd_set <= '0; zd_n <= 9'd0; cd_n <= 9'd0;
-        zdn <= '0; cdn <= '0;
-        for (int k = 0; k < NSET; k++) st[k] <= S_FREE;
+        rs <= R_IDLE; rd_set <= '0; zd_n <= 9'd0; cd_n <= 9'd0;
+        cq_wp <= '0; cq_rp <= '0; zq_wp <= '0; zq_rp <= '0;
+        zdn <= '0; cdn <= '0; set_any_ok <= '0; s_wc <= '0; s_wz <= '0;
+        for (int k = 0; k < NSET; k++) begin st[k] <= S_FREE; s_sy[k] <= '0; s_tid[k] <= '0; end
     end else begin
         case (rs)
         R_IDLE: if (sd_take) begin
             s_x0[rd_set] <= sd_x0; s_x1[rd_set] <= sd_x1;
-            st[rd_set] <= S_READ;
-            rz_iss <= 1'b0; rc_iss <= 1'b0;
-            rs <= R_REQ;
+            s_sy[rd_set] <= sd_scry[8:0]; s_tid[rd_set] <= sd_tid;
+            s_wc[rd_set] <= fbzMode[9]; s_wz[rd_set] <= fbzMode[10] && aux_ok;
+            set_any_ok[rd_set] <= 1'b0;
+            if (!need_cr && !need_zr) begin
+                st[rd_set] <= S_READY;
+                rd_set <= rd_set + 1'd1;
+            end else begin
+                st[rd_set] <= S_READ;
+                rz_iss <= !need_zr; rc_iss <= !need_cr;
+                zdn[rd_set] <= !need_zr; cdn[rd_set] <= !need_cr;
+                rs <= R_REQ;
+            end
         end
         R_REQ: begin
-            if (zacc) rz_iss <= 1'b1;
-            if (cacc) rc_iss <= 1'b1;
+            if (zacc) begin rz_iss <= 1'b1; zq[zq_wp[3:0]] <= rd_set; zq_wp <= zq_wp + 1'd1; end
+            if (cacc) begin rc_iss <= 1'b1; cq[cq_wp[3:0]] <= rd_set; cq_wp <= cq_wp + 1'd1; end
             if ((rz_iss || zacc) && (rc_iss || cacc)) begin rd_set <= rd_set + 1'd1; rs <= R_IDLE; end
         end
         default: rs <= R_IDLE;
         endcase
         // a beat (two words) a clock
         if (zd_v) begin
-            if (rw0[zd_set] + zd_n + 9'd1 == rw1[zd_set]) begin zdn[zd_set] <= 1'b1; zd_set <= zd_set + 1'd1; zd_n <= 9'd0; end
+            if (rw0[zd_set] + zd_n + 9'd1 == rw1[zd_set]) begin zdn[zd_set] <= 1'b1; zq_rp <= zq_rp + 1'd1; zd_n <= 9'd0; end
             else zd_n <= zd_n + 9'd2;
         end
         if (cd_v) begin
-            if (rw0[cd_set] + cd_n + 9'd1 == rw1[cd_set]) begin cdn[cd_set] <= 1'b1; cd_set <= cd_set + 1'd1; cd_n <= 9'd0; end
+            if (rw0[cd_set] + cd_n + 9'd1 == rw1[cd_set]) begin cdn[cd_set] <= 1'b1; cq_rp <= cq_rp + 1'd1; cd_n <= 9'd0; end
             else cd_n <= cd_n + 9'd2;
         end
         for (int k = 0; k < NSET; k++)
             if (st[k] == S_READ && zdn[k] && cdn[k]) begin st[k] <= S_READY; zdn[k] <= 1'b0; cdn[k] <= 1'b0; end
         // the pipeline and the writer move the other sets on
+        if (m18.v && pb18.ok) set_any_ok[m18.set] <= 1'b1;
         if (px_start) st[px_set] <= S_PROC;
         if (px_finish) st[px_fin_set] <= S_DONE;
         if (wr_start) st[wr_set] <= S_WRITE;
@@ -632,6 +672,8 @@ pm_t m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17,
 assign px_start = !px_run && st[px_set] == S_READY && !stall;
 assign px_nx = (!stall && px_run && p0_x + 10'd1 == s_x1[p0_set]) ? px_set + 1'd1 : px_set;
 
+wire [1:0] p0_tid = s_tid[p0_set];
+wire       p0_slot = p0_tid[0];
 always_ff @(posedge clk) begin
     if (reset) begin px_run <= 1'b0; px_set <= '0; end
     else if (!stall) begin
@@ -641,7 +683,8 @@ always_ff @(posedge clk) begin
             {p0_sy, p0_a, p0_w, p0_s, p0_t} <= par_q[233:0];
         end else if (px_run) begin
             p0_x <= p0_x + 10'd1;
-            p0_a <= p0_a + (px_dadx <<< 8); p0_w <= p0_w + px_dwdx; p0_s <= p0_s + px_dsdx; p0_t <= p0_t + px_dtdx;
+            p0_a <= p0_a + (px_dadx[p0_slot] <<< 8); p0_w <= p0_w + px_dwdx[p0_slot];
+            p0_s <= p0_s + px_dsdx[p0_slot]; p0_t <= p0_t + px_dtdx[p0_slot];
             if (p0_x + 10'd1 == s_x1[p0_set]) begin px_run <= 1'b0; px_set <= px_set + 1'd1; end
         end
     end
@@ -941,8 +984,10 @@ always_comb begin
     n_conf = n_t[TTB+1:2] == cf_t[TTB+1:2] && ({1'b0, d} < (TSB + 1)'(cf_kn) || {1'b0, TSB'(-d)} < (TSB + 1)'(n_kn));
 end
 // s along the pipeline at the miss: the next pixel's (q10) against the missing one's
-wire [7:0]   s_step = tap_s(tc10, 0) - tap_s(tc11, 0);
-wire         s_falls = (m10.v && s_step != 8'h00) ? s_step[7] : px_dsdx[63];
+wire [7:0]          s_step = tap_s(tc10, 0) - tap_s(tc11, 0);
+wire [1:0]          m11_tid = s_tid[m11.set];
+wire signed [63:0]  m11_dsdx = px_dsdx[m11_tid[0]];
+wire                s_falls = (m10.v && s_step != 8'h00) ? s_step[7] : m11_dsdx[63];
 
 always_ff @(posedge clk) begin
     if (tag_clr) begin
@@ -981,11 +1026,13 @@ always_ff @(posedge clk) begin
             n_pad[n_rq[1:0]] <= !t16 && tf_a[2];
             n_rq <= n_rq + 3'd1;
         end
-        // the next run: a miss outside this run, else the chain's next row (disabled on t-dominant spans)
+        // the next run: a miss outside this run, else 1-row prefetch on s-dominant spans
+        // (suppressed if C_EXEC is waiting to drain for a state change)
         if (!n_v && !fill_last) begin
             if (miss != 4'h0 && !m_in) begin
                 n_v <= 1'b1; n_t <= {ms_t[7:2], 2'b00}; n_s <= m_rs; n_kn <= m_kn; n_pf <= 1'b0; n_rq <= 3'd0; n_iv <= 4'd0;
-            end else if ((miss == 4'h0 || m_in) && !t_dom && !cf_pf && !drain_pend && ts != T_DRAIN && ts != T_IDLE) begin
+            end else if ((miss == 4'h0 || m_in) && !t_dom && !cf_pf && ts != T_DRAIN && ts != T_IDLE &&
+                         !(cs == C_EXEC && !c_exec_go)) begin
                 n_v <= 1'b1; n_t <= pf_next; n_s <= cf_s; n_kn <= cf_kn; n_pf <= 1'b1; n_rq <= 3'd0; n_iv <= 4'd0;
             end
         end
@@ -1070,10 +1117,10 @@ logic [15:0] dpix17, dz17;
 
 always_comb
     for (int k = 0; k < 4; k++) begin
-        lbc_addr[k] = (ws == W_RUN && lb_ram(wr_set) == 2'(k) && !wr_steal) ? {lb_part(wr_set), EB'((wc_next - ww0) >> 1)}
-                                                                            : {lb_part(m16.set), m16.o};
-        lbz_addr[k] = (ws == W_RUN && lb_ram(wr_set) == 2'(k) && !wr_steal) ? {lb_part(wr_set), EB'((wz_next - ww0) >> 1)}
-                                                                            : {lb_part(m16.set), m16.o};
+        lbc_addr[k] = (wr_need_c && lb_ram(wr_set) == 2'(k) && !wr_steal) ? {lb_part(wr_set), EB'((w_next - ww0) >> 1)}
+                                                                          : {lb_part(m16.set), m16.o};
+        lbz_addr[k] = (wr_need_z && lb_ram(wr_set) == 2'(k) && !wr_steal) ? {lb_part(wr_set), EB'((w_next - ww0) >> 1)}
+                                                                          : {lb_part(m16.set), m16.o};
     end
 
 always_comb begin
@@ -1124,6 +1171,30 @@ logic [63:0] acc_c, acc_z, mg_c, mg_z;
 logic [7:0]  acc_be, mg_be;
 wire         px_wr = m18.v && (m18.last || !m17.v || m17.set != m18.set || m17.o != m18.o);
 wire         wr17 = m17.v && (m17.last || !m16.v || m16.set != m17.set || m16.o != m17.o);
+
+// Per-pixel surviving mask for each 64-bit beat (4 bits/beat in 1 M10K), robust across texture
+// stalls inside a beat, so opaque spans never need colour reads and occluded spans skip writes
+logic          beat_v;
+logic [SB-1:0] beat_set;
+logic [EB-1:0] beat_o;
+logic [3:0]    beat_ok, cur_ok;
+logic [3:0]    ok_q;
+always_comb begin
+    logic [3:0] base_ok;
+    base_ok = (beat_v && m18.set == beat_set && m18.o == beat_o) ? beat_ok : 4'b0;
+    cur_ok  = base_ok | (pb18.ok ? (4'b1 << m18.x[1:0]) : 4'b0);
+end
+always_ff @(posedge clk) begin
+    if (reset) begin
+        beat_v <= 1'b0; beat_ok <= 4'b0; beat_set <= '0; beat_o <= '0;
+    end else if (m18.v) begin
+        beat_v   <= !m18.last;
+        beat_set <= m18.set;
+        beat_o   <= m18.o;
+        beat_ok  <= cur_ok;
+    end
+end
+
 always_comb begin
     mg_c = acc_c; mg_z = acc_z; mg_be = acc_be;
     if (pb18.ok) begin
@@ -1158,95 +1229,115 @@ always_comb
 
 // a beat may come next clock unless q17's pixel ends an entry (written at q18) in the RAM it is
 // for: its set's, or the next set's when this clock's beat is its set's last
-wire [SB-1:0] cd_nx = (cd_v && rw0[cd_set] + cd_n + 9'd1 == rw1[cd_set]) ? cd_set + 1'd1 : cd_set;
-wire [SB-1:0] zd_nx = (zd_v && rw0[zd_set] + zd_n + 9'd1 == rw1[zd_set]) ? zd_set + 1'd1 : zd_set;
-assign io_memFbColorRead_readReady = !(wr17 && lb_ram(m17.set) == lb_ram(cd_nx));
-assign io_memFbAuxRead_readReady = !(wr17 && lb_ram(m17.set) == lb_ram(zd_nx));
+wire          cd_last = cd_v && rw0[cd_set] + cd_n + 9'd1 == rw1[cd_set];
+wire          zd_last = zd_v && rw0[zd_set] + zd_n + 9'd1 == rw1[zd_set];
+wire [SB-1:0] cd_nx = cd_last ? cq[4'(cq_rp + 5'd1)] : cd_set;
+wire [SB-1:0] zd_nx = zd_last ? zq[4'(zq_rp + 5'd1)] : zd_set;
+wire          cq_has_nx = cd_last ? (cq_wp != cq_rp + 5'd1) : (cq_wp != cq_rp);
+wire          zq_has_nx = zd_last ? (zq_wp != zq_rp + 5'd1) : (zq_wp != zq_rp);
+assign io_memFbColorRead_readReady = !(cq_has_nx && wr17 && lb_ram(m17.set) == lb_ram(cd_nx));
+assign io_memFbAuxRead_readReady   = !(zq_has_nx && wr17 && lb_ram(m17.set) == lb_ram(zd_nx));
 
 assign px_finish = m18.v && m18.last;
 assign px_fin_set = m18.set;
 
 // ---------------------------------------------------------------- span writer
 //
-// The set's colour and depth rows back to memory, side by side, a beat (two words) a clock each,
-// from an even word to an odd one, the pixels outside the span with their byte enables off. A
-// stream's next beat is read from the line buffer as its current one is taken.
+// Writes the set's surviving colour and depth pixels (per-pixel mask from u_ok) sequentially
+// colour then aux (matching hornet_ddr3's single write port); completely occluded spans are
+// skipped with zero DDR3 traffic.
 
 typedef enum logic [0:0] { W_IDLE, W_RUN } wstate_t;
 wstate_t     ws;
 logic        wr_start, wr_finish;
 logic [SB-1:0] wr_fin_set;
 logic [8:0]  ww0, ww1;
-logic [8:0]  wc_a, wz_a, wc_next, wz_next;             // the word each stream presents; read next
-logic        wc_v, wz_v;                               // the line buffer's output holds it
-logic        wc_on, wz_on;                             // the stream has words left
-wire         wr_steal = m16.v && lb_ram(m16.set) == lb_ram(wr_set);   // q16 reads the writer's RAM
-wire         wc_acc = ws == W_RUN && wc_on && wc_v && io_memFbColorWrite_waitRequestn;
-wire         wz_acc = ws == W_RUN && wz_on && wz_v && io_memFbAuxWrite_waitRequestn;
+logic [8:0]  w_a, w_next;                              // current word cursor; next word to read
+logic        wc_v;                                     // line buffer & u_ok output valid
+logic        wc_on, wz_on;                             // colour / aux phases remaining
+wire         wr_skip = !set_any_ok[wr_set] || (!s_wc[wr_set] && !s_wz[wr_set]);
+wire         wr_last = w_a + 9'd1 == ww1;
+wire         w_acc = ws == W_RUN && wc_v && (wc_on ? io_memFbColorWrite_waitRequestn
+                                                   : (wz_on && io_memFbAuxWrite_waitRequestn));
+wire         wr_to_z = wc_on && w_acc && wr_last && wz_on;
+wire         wr_need_c = ws == W_RUN && wc_on && !wr_to_z;
+wire         wr_need_z = ws == W_RUN && ((!wc_on && wz_on) || wr_to_z);
+wire         wr_steal = m16.v && lb_ram(m16.set) == lb_ram(wr_set) &&
+                        ((wr_need_c && alphaMode[4]) || (wr_need_z && fbzMode[4]));
 
 assign wr_start = ws == W_IDLE && st[wr_set] == S_DONE;
-assign wr_nx = (ws == W_IDLE ? wr_start && !fbzMode[9] && !(fbzMode[10] && aux_ok) : ws == W_RUN && wr_finish)
+assign wr_nx = (ws == W_IDLE ? wr_start && wr_skip : ws == W_RUN && wr_finish)
                ? wr_set + 1'd1 : wr_set;
 assign wr_fin_set = wr_set;
-assign wc_next = wc_acc ? wc_a + 9'd2 : wc_a;
-assign wz_next = wz_acc ? wz_a + 9'd2 : wz_a;
-assign wr_finish = (ws == W_RUN && !(wc_on && !(wc_acc && wc_a + 9'd1 == ww1)) && !(wz_on && !(wz_acc && wz_a + 9'd1 == ww1))) ||
-                   (wr_start && !fbzMode[9] && !(fbzMode[10] && aux_ok));
+assign w_next = (w_acc && wr_last) ? ww0 : w_acc ? (w_a + 9'd2) : w_a;
+assign wr_finish = (ws == W_RUN && w_acc && wr_last && (!wc_on || !wz_on)) ||
+                   (wr_start && wr_skip);
+
+hornet_sdpram #(.AW(SB + EB), .DW(4), .RAM_TYPE("M10K"), .WORD(1)) u_ok (
+    .clk,
+    .a_addr({m18.set, m18.o}), .a_be(px_wr), .a_wdata(cur_ok),
+    .b_addr({wr_set, EB'((w_next - ww0) >> 1)}), .b_rdata(ok_q)
+);
 
 always_ff @(posedge clk) begin
-    if (reset) begin ws <= W_IDLE; wr_set <= '0; end
+    if (reset) begin ws <= W_IDLE; wr_set <= '0; wc_on <= 1'b0; wz_on <= 1'b0; wc_v <= 1'b0; end
     else case (ws)
     W_IDLE: if (wr_start) begin
         ww0 <= rw0[wr_set]; ww1 <= rw1[wr_set];
-        wc_a <= rw0[wr_set]; wz_a <= rw0[wr_set];
-        wc_v <= 1'b0; wz_v <= 1'b0;
-        wc_on <= fbzMode[9]; wz_on <= fbzMode[10] && aux_ok;
-        if (fbzMode[9] || (fbzMode[10] && aux_ok)) ws <= W_RUN;
-        else wr_set <= wr_set + 1'd1;                   // nothing to write
+        w_a <= rw0[wr_set];
+        wc_v <= 1'b0;
+        wc_on <= s_wc[wr_set]; wz_on <= s_wz[wr_set];
+        if (!wr_skip) ws <= W_RUN;
+        else wr_set <= wr_set + 1'd1;                   // nothing to write (disabled or occluded)
     end
     W_RUN: begin
-        wc_v <= !wr_steal; wz_v <= !wr_steal;           // q16 took the read: read it again
-        wc_a <= wc_next; wz_a <= wz_next;
-        if (wc_acc && wc_a + 9'd1 == ww1) wc_on <= 1'b0;
-        if (wz_acc && wz_a + 9'd1 == ww1) wz_on <= 1'b0;
+        wc_v <= !wr_steal;                              // q16 took the read: read it again
+        w_a <= w_next;
+        if (w_acc && wr_last) begin
+            if (wc_on) wc_on <= 1'b0;
+            else wz_on <= 1'b0;
+        end
         if (wr_finish) begin ws <= W_IDLE; wr_set <= wr_set + 1'd1; end
     end
     default: ws <= W_IDLE;
     endcase
 end
 
-// a word's byte enables: its two pixels inside [x0, x1)
-function automatic logic [3:0] pix_be(input logic [8:0] w, input logic [9:0] x0, input logic [9:0] x1);
-    return {{2{{w, 1'b1} >= x0 && {w, 1'b1} < x1}}, {2{{w, 1'b0} >= x0 && {w, 1'b0} < x1}}};
-endfunction
+wire [3:0] w_be_lo = {{2{ok_q[1]}}, {2{ok_q[0]}}};
+wire [3:0] w_be_hi = {{2{ok_q[3]}}, {2{ok_q[2]}}};
 
 always_comb begin
-    logic [9:0] x0, x1;
-    x0 = s_x0[wr_set]; x1 = s_x1[wr_set];
     io_memFbColorWrite_read = 1'b0;
     io_memFbColorWrite_write = ws == W_RUN && wc_on && wc_v;
     io_memFbColorWrite_address = FB_BASE + {11'h0, wr_crw} + {21'h0, ww0, 2'b00};
     io_memFbColorWrite_burstCount = {2'b0, ww1 - ww0 + 9'd1};
-    io_memFbColorWrite_byteEnable = pix_be(wc_a, x0, x1);
-    io_memFbColorWrite_byteEnableHi = pix_be(wc_a + 9'd1, x0, x1);
+    io_memFbColorWrite_byteEnable = w_be_lo;
+    io_memFbColorWrite_byteEnableHi = w_be_hi;
     io_memFbColorWrite_writeData = lcb_q[lb_ram(wr_set)][31:0];
     io_memFbColorWrite_writeDataHi = lcb_q[lb_ram(wr_set)][63:32];
     io_memFbAuxWrite_read = 1'b0;
-    io_memFbAuxWrite_write = ws == W_RUN && wz_on && wz_v;
+    io_memFbAuxWrite_write = ws == W_RUN && !wc_on && wz_on && wc_v;
     io_memFbAuxWrite_address = FB_BASE + {11'h0, wr_zrw} + {21'h0, ww0, 2'b00};
     io_memFbAuxWrite_burstCount = {2'b0, ww1 - ww0 + 9'd1};
-    io_memFbAuxWrite_byteEnable = pix_be(wz_a, x0, x1);
-    io_memFbAuxWrite_byteEnableHi = pix_be(wz_a + 9'd1, x0, x1);
+    io_memFbAuxWrite_byteEnable = w_be_lo;
+    io_memFbAuxWrite_byteEnableHi = w_be_hi;
     io_memFbAuxWrite_writeData = lzb_q[lb_ram(wr_set)][31:0];
     io_memFbAuxWrite_writeDataHi = lzb_q[lb_ram(wr_set)][63:32];
 end
 
-logic        sets_free;
+logic        sets_free, px_sets_idle;
 always_comb begin
     sets_free = 1'b1;
-    for (int k = 0; k < NSET; k++) if (st[k] != S_FREE) sets_free = 1'b0;
+    px_sets_idle = 1'b1;
+    for (int k = 0; k < NSET; k++) begin
+        if (st[k] != S_FREE) sets_free = 1'b0;
+        if (st[k] == S_READ || st[k] == S_READY || st[k] == S_PROC) px_sets_idle = 1'b0;
+    end
 end
-assign spans_idle = sets_free && rs == R_IDLE &&
-                    !px_run &&
-                    !m1.v && !m2.v && !m3.v && !m4.v && !m5.v && !m6.v && !m7.v && !m8.v && !m9.v &&
-                    !m10.v && !m11.v && !m12.v && !m13.v && !m14.v && !m15.v && !m16.v && !m17.v && !m18.v;
+wire pipe_empty = rs == R_IDLE && !px_run &&
+                  !m1.v && !m2.v && !m3.v && !m4.v && !m5.v && !m6.v && !m7.v && !m8.v && !m9.v &&
+                  !m10.v && !m11.v && !m12.v && !m13.v && !m14.v && !m15.v && !m16.v && !m17.v && !m18.v;
+assign spans_idle = sets_free && pipe_empty;
+assign px_idle    = px_sets_idle && pipe_empty;
+assign px_drain   = !px_idle || !fill_idle || sd_v;
+assign drain_pend = !spans_idle || !fill_idle || sd_v;

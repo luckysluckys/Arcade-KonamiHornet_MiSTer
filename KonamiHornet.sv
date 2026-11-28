@@ -68,9 +68,9 @@ localparam CONF_STR = {
 	"KonamiHornet;;",
 	"-;",
 	"P1,Video Settings;",
-	"P1H5O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"H5P1O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 `ifdef MISTER_FB
-	"P1H5O[64:63],Orientation,Auto,Off,CW,CCW;",
+	"H5P1O[64:63],Orientation,Auto,Off,CW,CCW;",
 `endif
 	"P1O[10:9],Scanlines,Off,25%,50%,75%;",
 	"P1O[11],Color Boost,Off,On;",
