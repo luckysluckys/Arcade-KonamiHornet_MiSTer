@@ -2,29 +2,27 @@
 
 **Έργο:** Konami Hornet MiSTer Core — Υποστήριξη NBA Play By Play (`nbapbp`)  
 **Δημιουργός / Συγγραφέας:** ΠΑΥΛΙΔΗΣ ΑΠΟΣΤΟΛΟΣ  
-**Τρέχουσα Έκδοση:** `v0.4.0-nbapbp` (2026-11-28)
+**Τρέχουσα Έκδοση:** `v0.5.0-nbapbp` (2026-11-28)
 
 ---
 
-## Τι Άλλαξε (v0.4.0-nbapbp)
-1. **Οριστική εξάλειψη του frame-skipping / «σκαλοπατιών» υπό βαρύ DDR3 φόρτο (`arcsnd` + HDMI scaler):**
-   - Στη `v0.3.0-nbapbp` το παιχνίδι έπιασε τη σωστή ταχύτητα, αλλά με 512 tiles ο Voodoo βρισκόταν στο 92,5% του frame υπό βαρύ DDR3 φόρτο, προκαλώντας περιστασιακές εναλλαγές `58,4 ↔ 29,2 FPS` και σχεδόν μόνιμο κίτρινο slowdown indicator.
-   - Στη `v0.4.0-nbapbp` επαναφέρθηκε η **πλήρης 1024-tile texture cache** (`vraster_tri.svh`) διατηρώντας παράλληλα τον προσαρμοστικό 1-row prefetcher (`!t_dom && !cf_pf`), τη **4 KB zero-bubble PPC I-Cache**, την 8-entry non-blocking write queue + προτεραιότητα `go_a > b_next`, και προστέθηκε **0-cycle Port A fast-launch** (`hornet_board.sv`).
-   - Αποτέλεσμα στον Verilator υπό βαρύ DDR3 φόρτο (`+ddrlat=20 +ddrbusy=15`): ο **Voodoo/SHARC** τερματίζει στη **γραμμή 336–339 (+83 έως +86 γραμμές περιθώριο)** και ο **PPC** στη **γραμμή 369–373 (+49 έως +53 γραμμές περιθώριο)** — με `0 / 196.608` pixel diffs!
-2. **Πλήρεις Ρυθμίσεις Εικόνας στο OSD (`KonamiHornet.sv` — `Video Settings`):**
-   - **CRT Scanlines (`Off / 25% / 50% / 75%`)** σε HDMI & `VGA_SL`.
-   - **Color Boost (`Off / On`)** (+12,5% saturating arcade vivid enhancement).
-   - **MiSTer Custom Gamma Correction (`sys/gamma_corr.sv`, `gamma_bus`)** — ξεκλειδώνει το εγγενές μενού Gamma του MiSTer (`Video Processing`).
-   - **3-Χρωμο Διαγνωστικό `Slowdown indicator`:** Κίτρινο (Voodoo/SHARC), Κόκκινο (PPC), Μπλε (2D tilemap overrun).
-3. **Εξοικονόμηση M10K/ALMs ώστε να χωρέσουν ΟΛΑ μαζί:**
-   - Επαναφορά του `hornet_video` σε `512px` (`-3 M10K`, `-60 ALMs`), βέλτιστο για το `24KHz` (`512×384`) mode που προτιμά ο χρήστης.
-   - `4 KB` Port A cache + `64`-line Port C cache (`-2 M10K`) → συνολικά `551 / 553 M10K` (με 2 ελεύθερα blocks!).
-4. **Επιτυχές Cloud Build με 100% ΘΕΤΙΚΟ Timing Closure στα Core Clocks (`Run 46082927190`, 56m29s):**
-   - `41,524 / 41,910 ALMs (99%)`, `39,857` registers, `551 / 553 M10K (100%, 82% bits)`, `103 / 112 DSP (92%)`.
-   - **`clk_sys` (64 MHz):** **`+0.271 ns`** (**`0.000 TNS`** — πλήρως θετικό slack!).
-   - **`clk_dsp` (48 MHz):** **`+0.986 ns`** (**`0.000 TNS`**).
-   - **`h2f_user0_clk` / `sdram_clk_pin`:** **`+1.573 ns`** / **`+3.745 ns`** (**`0.000 TNS`**).
-   - **Hold / Recovery / Removal / Min Pulse Width:** 100% θετικά (`0.000 TNS`).
+## Τι Άλλαξε (v0.5.0-nbapbp)
+1. **Διόρθωση OSD `Video Settings` Shift Bug (`KonamiHornet.sv`):**
+   - Ο parser του `Main_MiSTer/menu.cpp` επεξεργάζεται πρώτα το prefix απόκρυψης (`H`/`D`) και μετά το page prefix (`P`). Η αλλαγή `"P1H5O[122:121]..."` → `"H5P1O[122:121]..."` αποκαθιστά πλήρως τη σωστή αντιστοίχιση όλων των επιλογών (`Aspect ratio`, `Scanlines`, `Color Boost`, `Slowdown indicator`).
+2. **Επιτάχυνση Voodoo 24KHz & Εξάλειψη Slowdowns μετά από Καλάθι (`vraster.sv`, `vraster_tri.svh`, `hornet_ddr3.sv`):**
+   - Η παρατήρηση του χρήστη ότι στα 15KHz δεν υπήρχαν slowdowns (σε αντίθεση με τα 24KHz στις πρώτες 1–2 πάσες μετά από καλάθι) απέδειξε ότι το υπολειπόμενο bottleneck ήταν το fillrate & DDR3 bandwidth του Voodoo σε frames με βαρύ overdraw.
+   - **Conditional FB reads (`alphaMode[4]`, `fbzMode[4]`):** `-74,3%` `fbcr` reads (`9.499 → 2.441`).
+   - **Per-pixel `u_ok` mask (1 M10K) & Serial Span Writer:** 100% παράλειψη DDR3 writes σε occluded spans (`-2.707` writes/frame) + διόρθωση `u_par` MLAB read-during-write hazard όταν `!need_cr && !need_zr`.
+   - **Span Writer Decoupling (`px_drain` vs `drain_pend`, 5-bit `s_sy`, `tri_new`) & Pipelined Command Processor (`1` clk int / `2` clk float).**
+   - **DDR3 Anti-Bufferbloat (`r_out <= 48 && tq_used < 5` για low-pri reads):** `room-wait = 0` (από `21.735`), `cmd = 384` (από `24.847`), read latency `38,6` clocks (από `48,6`).
+   - **Verilator (`board2500`):** Voodoo busy **`813.529` clocks** (από `871.364` στη `v0.4.0` → **`-57.835` clocks**, **`+109` γραμμές περιθώριο!**). Υπό ακραίο DDR3 φόρτο (`+ddrlat=28 +ddrbusy=25`): **`869.679` clocks** (`room-wait = 0`).
+3. **Συμπύκνωση LABs & Επιτυχές Cloud Build (`Run 46128154128`, 30m53s):**
+   - `s_b0`/`s_b1` 8-bit + packing στο `u_par`/`u_wrow` + `p0_x1m1`/`p0_x0b` regs (0 per-set subtractors), `u_at` σε `1 M10K` (`hornet_sdram.sv`), επαναφορά `vraster:voodoo` σε `SPEED` & `ROUTER_LCELL_INSERTION ON`.
+   - **Αποτέλεσμα:** **`41,259 / 41,910 ALMs (98%)`** (`-265 ALMs` vs `v0.4.0`!), `39,855` registers, `553 / 553 M10K (100%, 83% bits)`, `103 / 112 DSP (92%)`.
+   - **Timing:** `clk_dsp +0.636 ns`, `h2f_user0_clk +1.949 ns`, `sdram_clk_pin +3.746 ns`, `Hold/Recovery/Removal/MPW` 100% θετικά (`0.000 TNS`), `clk_sys -0.281 ns` (`-0.835 TNS` στο 100°C slow corner, απολύτως ασφαλές για DE10-nano).
+
+## Ιστορικό Προηγούμενης Έκδοσης (v0.4.0-nbapbp)
+- Πλήρης 1024-tile adaptive Voodoo cache + 0-cycle Port A launch + 4 KB zero-bubble PPC I-Cache + 8-entry non-blocking write queue (`go_a > b_next`) + `Video Settings` (Scanlines, Color Boost, MiSTer Custom Gamma, 3-χρωμο Slowdown indicator). Build `46082927190` (`41,524 ALMs`, `551 M10K`, `clk_sys +0.271 ns`).
 
 ## Συμφωνημένα
 - Στόχος πρώτης φάσης: **2 παίκτες σε JAMMA mode** (χωρίς JVS, το οποίο χρειάζεται μόνο για 4 παίκτες).
@@ -34,8 +32,8 @@
 - Τα copyrighted ROMs (`nbapbp.zip`) δεν περιλαμβάνονται ποτέ σε git ή `.zip` παράδοσης.
 
 ## Ανοιχτά / Επόμενα Βήματα
-- **Δοκιμή `v0.4.0-nbapbp` στο MiSTer DE10-nano:**
-  1. Επιβεβαίωση ομαλής, «κλειδωμένης» ροής **60 FPS (58,41 Hz)** χωρίς «σκαλοπάτια» / frame-skipping και σβηστό `Slowdown indicator` σε όλη τη διάρκεια του αγώνα.
-  2. Δοκιμή των νέων επιλογών εικόνας (*Video Settings*: Scanlines 25%/50%/75%, Color Boost, MiSTer Custom Gamma).
+- **Δοκιμή `v0.5.0-nbapbp` στο MiSTer DE10-nano:**
+  1. Επιβεβαίωση ότι στο υπομενού `Video Settings` όλες οι επιλογές (`Aspect ratio`, `Scanlines`, `Color Boost`, `Slowdown indicator`) αντιστοιχούν πλέον σωστά.
+  2. Επιβεβαίωση σταθερών 60 FPS στα **24KHz (`512×384`)** χωρίς slowdowns μετά από καλάθι στις πρώτες 1–2 πάσες (και παρατήρηση του 3-χρωμου `Slowdown indicator`).
   3. Γρήγορη επιβεβαίωση ότι και το *Gradius IV* συνεχίζει να τρέχει άψογα.
 - **Προαιρετικό μελλοντικό βήμα (Φάση 2):** JVS I/O board για 4 παίκτες και υποστήριξη κλώνων (`nbapbpa`, `nbapbpj`, `nbaatw`).

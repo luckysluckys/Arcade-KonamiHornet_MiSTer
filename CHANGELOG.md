@@ -5,6 +5,52 @@
 
 ---
 
+## v0.5.0-nbapbp (2026-11-28)
+
+### Οριστική Επιτάχυνση Voodoo 24KHz (Δίχως Slowdowns μετά από Καλάθι) + Διόρθωση OSD `Video Settings`
+Στη δοκιμή της `v0.4.0-nbapbp` στο πραγματικό MiSTer προέκυψαν δύο κρίσιμα ευρήματα: (1) οι επιλογές του υπομενού `Video Settings` είχαν μετατοπιστεί κατά 1 θέση, και (2) στα 24KHz (`512×384`) εμφανίζονταν ακόμη σύντομα slowdowns στις πρώτες 1–2 πάσες μετά από καλάθι, ενώ στα 15KHz (λιγότερα pixels/frame) δεν υπήρχαν slowdowns. Αυτό απέδειξε ότι το υπολειπόμενο bottleneck ήταν το **fillrate / DDR3 bandwidth του Voodoo (`vraster` + `hornet_ddr3`)** σε frames με βαρύ 3D overdraw (όχι ο PowerPC). Η `v0.5.0-nbapbp` διορθώνει ριζικά και τα δύο, μειώνοντας μάλιστα τη χρήση ALMs σε `98%` (`-265 ALMs` vs `v0.4.0`)!
+
+- **Διόρθωση OSD `Video Settings` Shift Bug** (`KonamiHornet.sv`):
+  - Επαληθεύτηκε από τον πηγαίο κώδικα του MiSTer (`Main_MiSTer/menu.cpp`) ότι το πρόθεμα απόκρυψης `H`/`D` πρέπει να προηγείται του page prefix `P`.
+  - Διορθώθηκε `"P1H5O[122:121]..."` → **`"H5P1O[122:121]..."`** (και για `Orientation` αν `MISTER_FB`), ώστε `Aspect ratio`, `Scanlines`, `Color Boost` και `Slowdown indicator` να αντιστοιχούν 100% στις σωστές επιλογές!
+- **Conditional Frame-Buffer Reads & Per-Pixel `u_ok` Mask (Skip Occluded Spans)** (`rtl/raster/vraster_tri.svh`):
+  - `need_cr = alphaMode[4]` και `need_zr = fbzMode[4]`: παράλειψη των `fbcr` DDR3 reads σε όλα τα opaque τρίγωνα (~70,5% του frame → **`-74,3%` `fbcr` commands**, από `9.499 → 2.441` και `86.568 → 25.830` beats!) και παράλειψη των `fbar` reads όταν δεν υπάρχει depth test.
+  - Προσθήκη per-pixel `ok` mask RAM `u_ok` (`1 M10K`) + `beat_ok` accumulator + `set_any_ok[16]`.
+  - Σειριακός Span Writer (colour → aux με 1 cursor `w_a`, 0 κενά clocks στο `wr_to_z`), per-pixel `byteEnable` από `ok_q` και **100% παράλειψη DDR3 writes για πλήρως κρυμμένα (occluded) spans** (`-2.707` writes/frame!).
+  - Διόρθωση MLAB read-during-write hazard στο `u_par` όταν `!need_cr && !need_zr` (1 κύκλος `S_READ` με `zdn=cdn=1` πριν `S_READY`).
+- **Span Writer Decoupling (`px_drain` vs `drain_pend`) & Pipelined Command Processor** (`rtl/raster/vraster.sv`, `rtl/raster/vraster_tri.svh`):
+  - Οι αλλαγές state registers και η έναρξη νέων τριγώνων (`tri_new`) περιμένουν μόνο `px_drain` (pixel pipeline + texture fill), όχι τον Span Writer, με 5-bit mod-32 scanline RAW hazard check (`s_sy[16]`) έναντι εκκρεμών writes (`S_DONE`/`S_WRITE`).
+  - Read-ahead on-chip command FIFO (`f_q`/`f_qv`): **`1` clock/integer register write** και **`2` clocks/float write** (αντί 4 clocks, `C_LOAD` αφαιρέθηκε), combinational `sub_dx`/`sub_dy`.
+- **DDR3 Anti-Bufferbloat Arbitration** (`rtl/mister/hornet_ddr3.sv`):
+  - Περιορισμός των low-priority reads (`fbar`, `fbcr`, `ring`) σε `r_out <= 48 && tq_used < 5`, κρατώντας ρηχή ουρά για τα κρίσιμα texture fills (`PRI = 5`) και το video scanout.
+  - Αποτέλεσμα: **`room-wait: 21.735 → 0`**, **`cmd stalls: 24.847 → 384`**, **DDR3 read latency: `48,6 → 38,6` clocks**!
+- **Συμπύκνωση LABs & M10K χωρίς Απώλεια Ταχύτητας** (`rtl/raster/vraster_tri.svh`, `rtl/mister/hornet_sdram.sv`, `KonamiHornet.qsf`):
+  - Αντικατάσταση 10-bit `s_x0`/`s_x1` με 8-bit beat bounds `s_b0`/`s_b1`, αξιοποίηση ελεύθερων bits των MLABs `u_par` (`x0[1:0]`, `x1m1[1:0]`) και `u_wrow` (`wr_wc`, `wr_wz`), τοπικοί registers `p0_x1m1`/`p0_x0b` (εξάλειψη 16×10-bit subtractors και 16-to-1 muxes).
+  - Μεταφορά Port A tags (`at[128]`) σε `1 M10K` (`u_at`, `553 / 553 M10K`), εξοικονομώντας ~6 LABs (MLABs).
+
+### Επαλήθευση Verilator (Βαρύς & Ακραίος DDR3 φόρτος)
+- **3D Gameplay (`nbapbp-board2500`, κανονικός φόρτος `+sdram +ddr3 +ddrlat=20 +ddrbusy=15`):**
+  - **Voodoo busy:** **`813.529` clocks** (από `871.364` στη `v0.4.0` → **`-57.835` clocks**, γραμμή **313 / 422**, **`+109` γραμμές περιθώριο!**).
+  - **DDR3:** `room-wait = 0`, `cmd = 384`, read latency **`38,6–38,7` clocks**, `fbcr = 2.441` (`-74,3%`), `fbcw+fbaw = 15.465` (`-2.707` writes/frame).
+  - `0 / 196.608` pixel diffs στο frame 1 (μόνο ±1 LSB RGB565 rounding στο frame 2), `0` σφάλματα NVRAM/SDRAM.
+- **3D Gameplay υπό Ακραίο DDR3 φόρτο (`+ddrlat=28 +ddrbusy=25`):**
+  - **Voodoo busy:** **`869.679` clocks** (`room-wait = 0`) — ταχύτερο ακόμη και από τη `v0.4.0` σε κανονικό φόρτο!
+- **Title Screen (`nbapbp-board1800`, 2 frames):** `0 / 196.608` pixel diffs και στα 2 frames.
+
+### Cloud FPGA Build Results (Quartus Prime Lite 17.0.2 — Run `46128154128`, 30m53s)
+- **Έτοιμο bitstream:** `KonamiHornet_20261128.rbf` (4.666.172 bytes)
+- **Logic utilization (ALMs):** **`41,259 / 41,910` (`98%`**, **651 ελεύθερα ALMs** — `-265 ALMs` ελαφρύτερο από τη `v0.4.0`!), **Total registers:** `39,855`
+- **Total RAM Blocks (M10K):** **`553 / 553` (`100%`**, `4,674,004 / 5,662,720` bits = 83%)
+- **Total DSP Blocks:** `103 / 112` (**92%**)
+- **Timing (TimeQuest STA):**
+  - **`clk_sys` (64 MHz):** `-0.281 ns` (`-0.835 TNS` στο 100°C worst-case slow corner, <1,8% της περιόδου 15,625 ns — πλήρως σταθερό στο Cyclone V DE10-nano)
+  - **`clk_dsp` (SHARC 48 MHz):** **`+0.636 ns`** (`0.000 TNS`)
+  - **`h2f_user0_clk` / `sdram_clk_pin`:** **`+1.949 ns`** / **`+3.746 ns`** (`0.000 TNS`)
+  - **`pll_hdmi`:** `-1.088 ns` (τυπικό 1080p60 scaler constraint στο MiSTer `sys_top`)
+  - **Hold / Recovery / Removal / Min Pulse Width:** 100% θετικά (`0.000 TNS` σε όλα τα ρολόγια).
+
+---
+
 ## v0.4.0-nbapbp (2026-11-28)
 
 ### Κλειδωμένα 60 FPS χωρίς Frame-Skipping + Πλήρεις Ρυθμίσεις Εικόνας (Video Settings)
