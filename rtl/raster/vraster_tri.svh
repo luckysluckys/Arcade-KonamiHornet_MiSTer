@@ -530,6 +530,8 @@ wire  [SB-1:0] cd_set = cq[cq_rp[3:0]];
 logic [8:0]  zd_n, cd_n;                               // the next word, from the span's first
 logic [NSET-1:0] zdn, cdn;                             // a set's depth, colour rows are in
 logic [NSET-1:0] set_any_ok;                           // at least one pixel passed in the set
+logic        px_ok_v;
+logic [SB-1:0] px_ok_set;
 
 // a set's first and last word (comb arrays: Quartus 17 fails on a function reading s_x0[k][9:1])
 logic [8:0]  sw0 [NSET], sw1 [NSET];
@@ -606,7 +608,7 @@ always_ff @(posedge clk) begin
         for (int k = 0; k < NSET; k++)
             if (st[k] == S_READ && zdn[k] && cdn[k]) begin st[k] <= S_READY; zdn[k] <= 1'b0; cdn[k] <= 1'b0; end
         // the pipeline and the writer move the other sets on
-        if (m18.v && pb18.ok) set_any_ok[m18.set] <= 1'b1;
+        if (px_ok_v) set_any_ok[px_ok_set] <= 1'b1;
         if (px_start) st[px_set] <= S_PROC;
         if (px_finish) st[px_fin_set] <= S_DONE;
         if (wr_start) st[wr_set] <= S_WRITE;
@@ -1240,6 +1242,8 @@ assign io_memFbAuxRead_readReady   = !(zq_has_nx && wr17 && lb_ram(m17.set) == l
 
 assign px_finish = m18.v && m18.last;
 assign px_fin_set = m18.set;
+assign px_ok_v = m18.v && pb18.ok;
+assign px_ok_set = m18.set;
 
 // ---------------------------------------------------------------- span writer
 //
