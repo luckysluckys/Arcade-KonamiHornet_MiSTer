@@ -5,6 +5,29 @@
 
 ---
 
+## v0.5.1-nbapbp (2026-11-28)
+
+### On-Screen Performance HUD (`Perf HUD: Off / Dot / Full`) & Διόρθωση Αιτίας Χαμένου Frame
+Στη δοκιμή της `v0.5.0-nbapbp` αποκαλύφθηκε ότι το 3-χρωμο slowdown indicator έδειχνε πάντα κόκκινο, επειδή έλεγχε το `dsp_idle` στο **2ο VBlank** (όπου ο SHARC/Voodoo είχε ήδη τελειώσει) αντί για το **1ο χαμένο VBlank**. Η `v0.5.1-nbapbp` διορθώνει πλήρως τη διάγνωση και προσθέτει ζωντανό **On-Screen Performance HUD** (0 M10K) στο `Video Settings`:
+
+- **Νέα Επιλογή `Perf HUD` (`Off / Dot / Full`)** (`KonamiHornet.sv`, `status[13:12]`):
+  - Τοποθέτηση πάνω-αριστερά (`x=6..182, y=6..20`), πλήρως ορατή τόσο σε **24KHz (`512×384`)** όσο και σε **15KHz**.
+  - **`Fxx` (πραγματικά FPS):** Πραγματικά buffer swaps ανά δευτερόλεπτο (`00..99`, πράσινο >=55, κίτρινο 40–54, κόκκινο <40).
+  - **`Vxx` (Voodoo active %):** Peak % του frame (ανά ~0,55s) που ο Voodoo ζωγραφίζει (`v_dbg`).
+  - **`Txx` (Texture-fill stall %):** Peak % του frame που ο Voodoo περιμένει DDR3 texture fills (`v_dbg[5]`).
+  - **`Dxx` (SHARC DSP active %):** Peak % του frame που εργάζεται ο SHARC (`!dsp_idle`).
+  - **`Axx` (PowerPC SDRAM Port A wait %):** Peak % του frame που ο PowerPC περιμένει τη μνήμη SDRAM (`a_req`).
+  - **Διορθωμένη Αιτία Χαμένου Frame (καταγραφή στο 1ο χαμένο VBlank, 3 κύκλους μετά το VBlank rise χωρίς swap):**
+    - Κίτρινο **`V`** = Voodoo busy, Πορτοκαλί **`D`** = SHARC DSP busy, Κόκκινο **`P`** = PowerPC, Μπλε **`2`** = 2D tilemap overrun, Πράσινο **`-`** = κανένα χαμένο frame.
+
+### Cloud FPGA Build Results (Quartus Prime Lite 17.0.2 — Run `46168331252`, 32m01s)
+- **Έτοιμο bitstream:** `KonamiHornet_20261128.rbf` (4.637.348 bytes)
+- **Logic utilization (ALMs):** **`39,729 / 41,910` (`95%`**, 2.181 ελεύθερα ALMs), **Total registers:** `38,277`
+- **Total RAM Blocks (M10K):** `553 / 553` (`100%`, 83% bits), **DSP Blocks:** `103 / 112` (`92%`)
+- **Timing (TimeQuest STA):** `clk_dsp +0.575 ns`, `h2f_user0_clk +1.844 ns`, `sdram_clk_pin +3.745 ns`, Hold/Recovery/Removal/MPW 100% θετικά (`0.000 TNS`), `clk_sys -0.547 ns` (`-1.578 TNS`), `pll_hdmi -0.586 ns`.
+
+---
+
 ## v0.5.0-nbapbp (2026-11-28)
 
 ### Οριστική Επιτάχυνση Voodoo 24KHz (Δίχως Slowdowns μετά από Καλάθι) + Διόρθωση OSD `Video Settings`

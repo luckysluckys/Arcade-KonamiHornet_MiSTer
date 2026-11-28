@@ -2,9 +2,17 @@
 
 **Έργο:** Konami Hornet MiSTer Core — Υποστήριξη NBA Play By Play (`nbapbp`)  
 **Δημιουργός / Συγγραφέας:** ΠΑΥΛΙΔΗΣ ΑΠΟΣΤΟΛΟΣ  
-**Τρέχουσα Έκδοση:** `v0.5.0-nbapbp` (2026-11-28)
+**Τρέχουσα Έκδοση:** `v0.5.1-nbapbp` (2026-11-28)
 
 ---
+
+## Τι Άλλαξε (v0.5.1-nbapbp — Διαγνωστικό On-Screen Perf HUD)
+1. **Διόρθωση bug στο 3-χρωμο slowdown indicator (`KonamiHornet.sv`):**
+   - Η αιτία χαμένου frame καταγράφεται πλέον στο **1ο χαμένο VBlank** (3 κύκλους μετά το VBlank rise χωρίς swap) αντί στο 2ο VBlank, διαχωρίζοντας με ακρίβεια **Voodoo (`V`, κίτρινο)**, **SHARC DSP (`D`, πορτοκαλί)**, **PowerPC (`P`, κόκκινο)** και **2D overrun (`2`, μπλε)**.
+2. **Πλήρες On-Screen Performance HUD (`Perf HUD: Off / Dot / Full`, 0 M10K):**
+   - Εμφάνιση πάνω-αριστερά (`x=6..182, y=6..20`, ορατό και στα 24KHz και στα 15KHz) με πραγματικά **FPS (`Fxx`)**, **Voodoo % (`Vxx`)**, **Texture-fill stall % (`Txx`)**, **SHARC % (`Dxx`)**, **PPC Port A SDRAM wait % (`Axx`)** και γράμμα αιτίας.
+   - Cloud Build `46168331252` (`32m01s`): `39,729 / 41,910 ALMs (95%)`, `553 / 553 M10K (100%)`, `clk_dsp +0.575 ns`, `h2f_user0_clk +1.844 ns`, `sdram_clk_pin +3.745 ns`.
+3. **Στόχος δοκιμής:** 10 δευτερόλεπτα παιχνιδιού (καλάθι + 2 πάσες σε 24KHz και σύγκριση με 15KHz) για οριστική διάγνωση του πραγματικού bottleneck πριν αποφασίσουμε αν χρειάζεται τελική `v0.6.0` (π.χ. PPC Data Cache / DDR3 tuning) ή αν είμαστε στο φυσικό όριο του υλικού/παιχνιδιού.
 
 ## Τι Άλλαξε (v0.5.0-nbapbp)
 1. **Διόρθωση OSD `Video Settings` Shift Bug (`KonamiHornet.sv`):**
