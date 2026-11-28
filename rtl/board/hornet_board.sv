@@ -517,10 +517,12 @@ assign ev_dev_addr = dv_addr;
 assign ev_dev_data = dv_we ? dv_wdata : d_rdata;
 assign ev_dev_we = dv_we;
 
-// 256 B (64-word, 1x DW=32 + 1x DW=17 native 64-deep MLABs, 0 M10K) 0-wait L1 Data Cache for PPC Port A
+// 256 B (64-word, 1x DW=32 + 1x DW=17 native 64-deep MLABs, 0 M10K) 1-cycle pipelined L1 Data Cache for PPC Port A
 logic [63:0]  dc_v;
 logic [16:0]  dc_tag_q;
 logic [31:0]  dc_q;
+logic         dc_hit_q;
+logic [31:0]  dc_rdata_q;
 logic         a_we_r;
 logic [22:0]  a_addr_r;
 logic [3:0]   a_be_r;
@@ -530,7 +532,10 @@ wire  [5:0]   dc_ridx   = d_pa[5:0];
 wire  [16:0]  dc_rtag   = d_pa[22:6];
 wire          dc_fill   = a_ack && a_busy && a_own_d && !a_we_r;
 wire          dc_wr     = d_req && d_we && d_pa[23];
-wire          dc_hit    = d_req && !d_we && d_pa[23] && dc_v[dc_ridx] && (dc_tag_q == dc_rtag);
+wire          dc_rd     = d_req && !d_we && d_pa[23];
+wire          dc_match  = dc_v[dc_ridx] && (dc_tag_q == dc_rtag);
+wire          dc_hit    = dc_rd && dc_match;
+wire          dc_miss   = dc_rd && !dc_match;
 wire  [5:0]   dc_widx   = dc_fill ? a_addr_r[5:0] : dc_ridx;
 wire  [16:0]  dc_wtag   = dc_fill ? a_addr_r[22:6] : dc_rtag;
 wire          dc_we     = dc_fill || (dc_wr && d_be == 4'hF);
@@ -540,8 +545,12 @@ sharc2_lutram #(.AW(6), .DW(17)) u_dc_tag (.clk, .we(dc_we), .wa(dc_widx), .wd(d
 sharc2_lutram #(.AW(6), .DW(32)) u_dc_dat (.clk, .we(dc_we), .wa(dc_widx), .wd(dc_wd),   .ra(dc_ridx), .rd(dc_q));
 
 always_ff @(posedge clk) begin
-    if (reset || !run) dc_v <= '0;
-    else begin
+    if (reset || !run) begin
+        dc_v     <= '0;
+        dc_hit_q <= 1'b0;
+    end else begin
+        dc_hit_q <= dc_hit;
+        if (dc_hit)                   dc_rdata_q <= dc_q;
         if (dc_we)                    dc_v[dc_widx] <= 1'b1;
         else if (dc_wr)               dc_v[dc_ridx] <= 1'b0;   // partial byte/halfword store invalidates entry
         if (ch_st)                    dc_v[ch_pa[5:0]] <= 1'b0;
@@ -551,8 +560,8 @@ end
 assign ic_mack = a_ack && a_busy && !a_own_d && !a_own_c;
 assign ch_ack  = a_ack && a_busy && a_own_c;
 always_comb begin
-    d_ack = (a_ack && a_busy && a_own_d) || dv_pend || dc_hit;
-    d_rdata = dc_hit ? dc_q : a_rdata;
+    d_ack = (a_ack && a_busy && a_own_d) || dv_pend || dc_hit_q;
+    d_rdata = dc_hit_q ? dc_rdata_q : a_rdata;
     if (dv_pend) begin
         if (!dv_bram) d_rdata = dv_rdata;
         else case (dv_bram_sel)
@@ -563,7 +572,7 @@ always_comb begin
     end
 end
 
-wire fl_dn = d_req && d_pa[23] && !dc_hit;
+wire fl_dn = d_req && d_we && d_pa[23];
 wire fl_d  = !reset && !a_busy && (ad_pend || fl_dn);
 wire fl_i  = !reset && !a_busy && !fl_d && (ai_pend || ic_mreq) && !pause;
 wire fl_c  = !reset && !a_busy && !fl_d && !fl_i && ch_req && !ch_out;
@@ -639,7 +648,7 @@ always_ff @(posedge clk) begin
         // what does not go now waits in ad_* / ai_*
         begin
             logic dn, in_, free, go_d, go_i, go_c;
-            dn  = d_req && d_pa[23] && !dc_hit;
+            dn  = d_req && d_we && d_pa[23];
             in_ = ic_mreq;
             free = !a_busy || a_ack;
             go_d = free && (ad_pend || dn);
@@ -663,7 +672,7 @@ always_ff @(posedge clk) begin
             end
             // waiting requests: taken, or newly arrived and not taken
             if (go_d && ad_pend) ad_pend <= 1'b0;
-            if (dn && !(go_d && !ad_pend)) begin
+            if ((dn && !(go_d && !ad_pend)) || dc_miss) begin
                 ad_pend <= 1'b1; ad_addr <= d_pa[22:0];
                 ad_we <= d_we; ad_be <= d_be; ad_wdata <= d_wdata;
             end
