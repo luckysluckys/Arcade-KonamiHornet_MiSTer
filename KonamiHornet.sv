@@ -534,7 +534,6 @@ end
 //   1 = Yellow  (V): Voodoo busy    4 = Orange (D): SHARC DSP busy
 //   2 = Red     (P): PowerPC        3 = Blue   (2): 2D tilemap overrun
 wire       hud_v_act = (v_dbg[13:10] != 4'd0 && v_dbg[13:10] != 4'd7) || !v_dbg[9] || !v_dbg[6] || v_dbg[7];
-wire       hud_t_act = v_dbg[5];
 logic      vb_q, vb_v_act, vb_d_act;
 logic [1:0] disp_q, ind_idle_s, vb_chk;
 logic [2:0] ind_kind;
@@ -546,10 +545,10 @@ logic [25:0] sec_cnt;
 logic [7:0]  fps_acc, fps_disp;
 
 // Per-frame % (00..99 BCD, 10957 clk_sys clocks ~ 1% of 24kHz frame) + 32-frame peak hold
-logic [13:0] pre_v, pre_t, pre_d, pre_a;
-logic [7:0]  cur_v, cur_t, cur_d, cur_a;
-logic [7:0]  pk_v,  pk_t,  pk_d,  pk_a;
-logic [7:0]  dsp_v, dsp_t, dsp_d, dsp_a;
+logic [13:0] pre_v, pre_d, pre_a;
+logic [7:0]  cur_v, cur_d, cur_a;
+logic [7:0]  pk_v,  pk_d,  pk_a;
+logic [7:0]  dsp_v, dsp_d, dsp_a;
 
 function automatic [7:0] bcd_inc99(input [7:0] v);
 	if (v == 8'h99)      bcd_inc99 = 8'h99;
@@ -601,19 +600,17 @@ always_ff @(posedge clk_sys) begin
 
 	// Per-frame % meters + 32-frame peak latch (updates every ~0.55s)
 	if (hud_vb_r) begin
-		pre_v <= 14'd0; pre_t <= 14'd0; pre_d <= 14'd0; pre_a <= 14'd0;
-		cur_v <= 8'h00; cur_t <= 8'h00; cur_d <= 8'h00; cur_a <= 8'h00;
+		pre_v <= 14'd0; pre_d <= 14'd0; pre_a <= 14'd0;
+		cur_v <= 8'h00; cur_d <= 8'h00; cur_a <= 8'h00;
 		if (hud_win == 5'd31) begin
 			hud_win <= 5'd0;
 			dsp_v <= (cur_v > pk_v) ? cur_v : pk_v;
-			dsp_t <= (cur_t > pk_t) ? cur_t : pk_t;
 			dsp_d <= (cur_d > pk_d) ? cur_d : pk_d;
 			dsp_a <= (cur_a > pk_a) ? cur_a : pk_a;
-			pk_v <= 8'h00; pk_t <= 8'h00; pk_d <= 8'h00; pk_a <= 8'h00;
+			pk_v <= 8'h00; pk_d <= 8'h00; pk_a <= 8'h00;
 		end else begin
 			hud_win <= hud_win + 5'd1;
 			if (cur_v > pk_v) pk_v <= cur_v;
-			if (cur_t > pk_t) pk_t <= cur_t;
 			if (cur_d > pk_d) pk_d <= cur_d;
 			if (cur_a > pk_a) pk_a <= cur_a;
 		end
@@ -621,10 +618,6 @@ always_ff @(posedge clk_sys) begin
 		if (hud_v_act) begin
 			if (pre_v == 14'd10956) begin pre_v <= 14'd0; cur_v <= bcd_inc99(cur_v); end
 			else pre_v <= pre_v + 14'd1;
-		end
-		if (hud_t_act) begin
-			if (pre_t == 14'd10956) begin pre_t <= 14'd0; cur_t <= bcd_inc99(cur_t); end
-			else pre_t <= pre_t + 14'd1;
 		end
 		if (hud_d_act) begin
 			if (pre_d == 14'd10956) begin pre_d <= 14'd0; cur_d <= bcd_inc99(cur_d); end
@@ -652,7 +645,6 @@ function automatic [14:0] hud_glyph(input [4:0] code);
 		5'd9:  hud_glyph = 15'b111_101_111_001_111; // 9
 		5'd10: hud_glyph = 15'b111_100_110_100_100; // F
 		5'd11: hud_glyph = 15'b101_101_101_101_010; // V
-		5'd12: hud_glyph = 15'b111_010_010_010_010; // T
 		5'd13: hud_glyph = 15'b110_101_101_101_110; // D
 		5'd14: hud_glyph = 15'b010_101_111_101_101; // A
 		5'd15: hud_glyph = 15'b111_101_111_100_100; // P
@@ -662,16 +654,16 @@ function automatic [14:0] hud_glyph(input [4:0] code);
 endfunction
 
 wire [1:0] hud_mode = status[13:12];
-// Top-left placement (x=6..182, y=6..20) stays fully visible in both 24kHz and 15kHz!
+// Top-left placement (x=6..150, y=6..20) stays fully visible in both 24kHz and 15kHz!
 wire       dot_on  = (hud_mode == 2'd1) && (ind_t != 5'd0) &&
                      vid_x_q >= 10'd8 && vid_x_q < 10'd16 && vid_y_q >= 10'd8 && vid_y_q < 10'd16;
 wire       hud_box = (hud_mode == 2'd2) &&
-                     vid_x_q >= 10'd6 && vid_x_q < 10'd182 && vid_y_q >= 10'd6 && vid_y_q < 10'd20;
+                     vid_x_q >= 10'd6 && vid_x_q < 10'd150 && vid_y_q >= 10'd6 && vid_y_q < 10'd20;
 wire       hud_txt = (hud_mode == 2'd2) &&
-                     vid_x_q >= 10'd8 && vid_x_q < 10'd176 && vid_y_q >= 10'd8 && vid_y_q < 10'd18;
+                     vid_x_q >= 10'd8 && vid_x_q < 10'd144 && vid_y_q >= 10'd8 && vid_y_q < 10'd18;
 wire [9:0] hud_rx  = vid_x_q - 10'd8;
 wire [9:0] hud_ry  = vid_y_q - 10'd8;
-wire [4:0] hud_cx  = hud_rx[7:3];      // character column 0..20
+wire [4:0] hud_cx  = hud_rx[7:3];      // character column 0..16
 wire [1:0] hud_px  = hud_rx[2:1];      // glyph column 0..2 (3 = 2px space)
 wire [2:0] hud_py  = hud_ry[3:1];      // glyph row 0..4
 
@@ -687,16 +679,13 @@ always_comb begin
 		5'd4:  hud_ch = 5'd11;                 // V (Voodoo %)
 		5'd5:  hud_ch = {1'b0, dsp_v[7:4]};
 		5'd6:  hud_ch = {1'b0, dsp_v[3:0]};
-		5'd8:  hud_ch = 5'd12;                 // T (Tex fill stall %)
-		5'd9:  hud_ch = {1'b0, dsp_t[7:4]};
-		5'd10: hud_ch = {1'b0, dsp_t[3:0]};
-		5'd12: hud_ch = 5'd13;                 // D (SHARC DSP %)
-		5'd13: hud_ch = {1'b0, dsp_d[7:4]};
-		5'd14: hud_ch = {1'b0, dsp_d[3:0]};
-		5'd16: hud_ch = 5'd14;                 // A (PPC Port A SDRAM wait %)
-		5'd17: hud_ch = {1'b0, dsp_a[7:4]};
-		5'd18: hud_ch = {1'b0, dsp_a[3:0]};
-		5'd20: begin                           // Missed-frame cause badge
+		5'd8:  hud_ch = 5'd13;                 // D (SHARC DSP %)
+		5'd9:  hud_ch = {1'b0, dsp_d[7:4]};
+		5'd10: hud_ch = {1'b0, dsp_d[3:0]};
+		5'd12: hud_ch = 5'd14;                 // A (PPC Port A SDRAM wait %)
+		5'd13: hud_ch = {1'b0, dsp_a[7:4]};
+		5'd14: hud_ch = {1'b0, dsp_a[3:0]};
+		5'd16: begin                           // Missed-frame cause badge
 			if (ind_t == 5'd0)       hud_ch = 5'd16; // -
 			else case (ind_kind)
 				3'd1:    hud_ch = 5'd11; // V (Voodoo)
@@ -716,10 +705,8 @@ always_comb begin
 	end else if (hud_cx <= 5'd6) begin
 		hud_cr = 8'hFF; hud_cg = 8'hFF; hud_cb = 8'h40; // V: yellow
 	end else if (hud_cx <= 5'd10) begin
-		hud_cr = 8'h50; hud_cg = 8'hFF; hud_cb = 8'hFF; // T: cyan
-	end else if (hud_cx <= 5'd14) begin
 		hud_cr = 8'hFF; hud_cg = 8'hA0; hud_cb = 8'h30; // D: orange
-	end else if (hud_cx <= 5'd18) begin
+	end else if (hud_cx <= 5'd14) begin
 		hud_cr = 8'hFF; hud_cg = 8'h70; hud_cb = 8'hFF; // A: magenta
 	end else begin
 		if (ind_t == 5'd0)          begin hud_cr = 8'h40; hud_cg = 8'hFF; hud_cb = 8'h40; end // -: green
