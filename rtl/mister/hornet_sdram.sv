@@ -315,9 +315,9 @@ wire fl_keep = !fl_stale;
 // before the second arrives. Only the PPC writes port A's memories, so the lines stay current;
 // flush (the board's reset, which the download comes under) empties the cache.
 
-(* ramstyle = "MLAB" *) logic [12:0]  at [128]; // tags: a_addr[22:10]
 logic [127:0] a_val;
-logic [12:0]  at_q;
+logic [15:0]  at_q16;
+wire  [12:0]  at_q = at_q16[12:0];
 logic         av_q;
 logic         aq_v;                     // at_q, av_q, aw_q are for the request now
 logic [31:0]  aw_q [4];                 // the half's words
@@ -333,6 +333,10 @@ wire          a_upd = a_wgo && a_hit;
 wire          a_fdv = fl_dv && fl_a;
 assign wq_push = a_wgo;
 
+hornet_sdpram #(.AW(7), .DW(16), .RAM_TYPE("M10K"), .WORD(1)) u_at (.clk,
+    .a_addr(fl_line[6:0]), .a_be({2{a_fdv && fl_end}}), .a_wdata({3'h0, fl_line[19:7]}),
+    .b_addr(a_idx), .b_rdata(at_q16));
+
 genvar gk;
 generate for (gk = 0; gk < 4; gk++) begin : g_al
     hornet_sdpram #(.AW(8), .DW(32)) u_al (.clk,
@@ -343,7 +347,6 @@ generate for (gk = 0; gk < 4; gk++) begin : g_al
 end endgenerate
 
 always_ff @(posedge clk) begin
-    at_q <= at[a_idx];
     av_q <= a_val[a_idx];
     aq_v <= a_new && !a_fdv;
     a_ack <= 1'b0;
@@ -357,7 +360,6 @@ always_ff @(posedge clk) begin
         if (a_new && !a_rhit) begin a_ack <= 1'b1; a_rdata <= fl_data[32*a_addr[1:0] +: 32]; end
     end
     if (a_fdv && fl_end) begin
-        at[fl_line[6:0]] <= fl_line[19:7];
         a_val[fl_line[6:0]] <= 1'b1;
         a_fill <= 1'b0; a_fq <= 1'b0; a_fh <= 1'b0;
     end

@@ -294,37 +294,18 @@ function automatic logic [7:0] reg_of(input logic [21:0] a);
     return r;
 endfunction
 
-// Returns 1 if a hot state register write writes the exact value already held (no-op, no drain)
-function automatic logic reg_same(input logic [7:0] r, input logic [3:0] c, input logic [31:0] d);
-    logic        v, eq;
-    logic [31:0] cur;
-    v = 1'b1; eq = 1'b0; cur = 32'h0;
-    case (r)
-    8'h41: cur = fbzColorPath;
-    8'h43: cur = alphaMode;
-    8'h44: cur = fbzMode;
-    8'hc0: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = textureMode;
-    8'hc1: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = tLOD;
-    8'hc3: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = texBaseAddr;
-    default: v = 1'b0;
-    endcase
-    return eq || (v && (d == cur));
-endfunction
-
 // Fast command fetch: f_q is already valid when f_qv is set, so simple register writes pipeline
 // straight into the next entry (1 clock for non-float registers, 2 clocks for float registers).
-// State registers only wait for px_drain (pixel pipeline + texture fill, NOT the span writer),
-// and redundant writes of the same value bypass px_drain completely.
+// State registers only wait for px_drain (pixel pipeline + texture fill, NOT the span writer).
 wire [7:0] c_reg = reg_of(c_addr);
-wire       c_noop = (c_addr < 22'h100000) && reg_same(c_reg, c_addr[11:8], c_data);
 wire       c_needs_full = (c_addr >= 22'h200000) || (c_addr < 22'h100000 && (c_reg == 8'h49 || c_reg == 8'h4a));
 wire       f_is_float = f_q[53:32] < 22'h100000 && f_q[39:32] >= 8'h22 && f_q[39:32] <= 8'h3f;
 wire       c_exec_go = (cs == C_EXEC) && (c_needs_full ? !drain_pend
-                                                       : (!px_drain || c_noop || (c_addr < 22'h100000 && tri_reg(c_reg))));
+                                                       : (!px_drain || (c_addr < 22'h100000 && tri_reg(c_reg))));
 wire       c_exec_hold = (c_addr >= 22'h200000 && (c_addr - 22'h200000) < 22'h80000) ||
                          (c_addr < 22'h100000 && ((c_reg == 8'h49 && (fbzMode[9] || (fbzMode[10] && aux_ok))) ||
                                                   (c_reg == 8'h4a && c_data[0]) ||
-                                                  c_reg == 8'h20 || c_reg == 8'h40 || (c_reg >= 8'hc0 && !c_noop)));
+                                                  c_reg == 8'h20 || c_reg == 8'h40 || c_reg >= 8'hc0));
 wire       f_take = f_qv && !lod_busy && (cs == C_IDLE || (c_exec_go && !c_exec_hold));
 
 always_ff @(posedge clk) begin
@@ -341,10 +322,6 @@ always_ff @(posedge clk) begin
         C_IDLE: if (f_take) begin
             c_addr <= f_q[53:32]; c_data <= f_q[31:0];
             cs <= f_is_float ? C_CONV : C_EXEC;
-        end
-        C_LOAD: begin
-            c_addr <= f_q[53:32]; c_data <= f_q[31:0];
-            cs <= C_CONV;
         end
         C_CONV: begin
             c_m4 <= fmag32(c_data, 4); c_m12 <= fmag32(c_data, 12); c_m32 <= fmag64(c_data, 32);

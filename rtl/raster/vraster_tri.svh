@@ -474,9 +474,8 @@ function automatic logic [SB-3:0] lb_part(input logic [SB-1:0] k);
     return k[SB-1:2];
 endfunction
 sstate_t     st [NSET];
-logic [9:0]  s_x0 [NSET], s_x1 [NSET];
+logic [7:0]  s_b0 [NSET], s_b1 [NSET];                 // first/last 4-pixel beat of each set
 logic [4:0]  s_sy [NSET];
-logic [NSET-1:0] s_wc, s_wz;                           // latched fbzMode[9] / fbzMode[10]&&aux_ok per set
 logic [SB-1:0] rd_set, px_set, wr_set;                 // next set for each stage, in turn
 
 // RAM ports: A writes (reader beats, pipeline pixels), B reads (pipeline, writer); colour and
@@ -496,19 +495,21 @@ generate for (gs = 0; gs < 4; gs++) begin : g_set
         .b_addr(lbz_addr[gs]), .b_rdata(lzb_q[gs]));
 end endgenerate
 
-// A set's span parameters in block RAM: {row, A, W, S, T} for the pipeline and the colour and depth
-// row addresses for the writer, each read at the index its stage will have next clock (px_nx,
-// wr_nx), so that the data is the current set's; the reader keeps its span's rows in registers
-localparam int PW = 240;                               // 10 + 32 + 3 * 64, to whole bytes
+// A set's span parameters in block RAM: {x0[1:0], x1m1[1:0], row, A, W, S, T} for the pipeline
+// and {wc, wz, crow, zrow} for the writer, each read at the index its stage will have next clock
+// (px_nx, wr_nx), so that the data is the current set's; the reader keeps its span's rows in regs
+localparam int PW = 240;                               // 2 + 2 + 10 + 32 + 3 * 64 = 238, to whole bytes
 logic [PW-1:0] par_q;
 logic [47:0] wrow_q;
 logic [SB-1:0] px_nx, wr_nx;
 logic [20:0] rd_crw, rd_zrw;
+wire  [9:0]  sd_x1m1 = sd_x1 - 10'd1;
 hornet_sdpram #(.AW(SB), .DW(PW), .RAM_TYPE("MLAB"), .WORD(1)) u_par (.clk, .a_addr(rd_set), .a_be({(PW / 8){sd_take}}),
-    .a_wdata(PW'({sd_scry, sd_a, sd_w, sd_s, sd_t})), .b_addr(px_nx), .b_rdata(par_q));
+    .a_wdata(PW'({sd_x0[1:0], sd_x1m1[1:0], sd_scry, sd_a, sd_w, sd_s, sd_t})), .b_addr(px_nx), .b_rdata(par_q));
 hornet_sdpram #(.AW(SB), .DW(48), .RAM_TYPE("MLAB"), .WORD(1)) u_wrow (.clk, .a_addr(rd_set), .a_be({6{sd_take}}),
-    .a_wdata(48'({sd_crow, sd_zrow})), .b_addr(wr_nx), .b_rdata(wrow_q));
+    .a_wdata(48'({fbzMode[9], fbzMode[10] && aux_ok, sd_crow, sd_zrow})), .b_addr(wr_nx), .b_rdata(wrow_q));
 always_ff @(posedge clk) if (sd_take) begin rd_crw <= sd_crow; rd_zrw <= sd_zrow; end
+wire        wr_wc = wrow_q[43], wr_wz = wrow_q[42];
 wire [20:0] wr_crw = wrow_q[41:21], wr_zrw = wrow_q[20:0];
 
 // ---------------------------------------------------------------- span reader
@@ -532,13 +533,11 @@ logic [NSET-1:0] set_any_ok;                           // at least one pixel pas
 logic        px_ok_v;
 logic [SB-1:0] px_ok_set;
 
-// a set's first and last word (comb arrays: Quartus 17 fails on a function reading s_x0[k][9:1])
-logic [8:0]  sw0 [NSET], sw1 [NSET];
-logic [8:0]  rw0 [NSET], rw1 [NSET];                   // ... widened to whole beats
+// a set's first and last word, widened to whole beats (no per-set subtractors)
+logic [8:0]  rw0 [NSET], rw1 [NSET];
 always_comb
     for (int k = 0; k < NSET; k++) begin
-        sw0[k] = s_x0[k][9:1]; sw1[k] = 9'((s_x1[k] - 10'd1) >> 1);
-        rw0[k] = {sw0[k][8:1], 1'b0}; rw1[k] = {sw1[k][8:1], 1'b1};
+        rw0[k] = {s_b0[k], 1'b0}; rw1[k] = {s_b1[k], 1'b1};
     end
 
 // Conservative 5-bit (mod-32) scanline RAW hazard check against any span in S_DONE/S_WRITE
@@ -562,17 +561,17 @@ always_ff @(posedge clk) begin
     if (reset) begin
         rs <= R_IDLE; rd_set <= '0; zd_n <= 9'd0; cd_n <= 9'd0;
         cq_wp <= '0; cq_rp <= '0; zq_wp <= '0; zq_rp <= '0;
-        zdn <= '0; cdn <= '0; set_any_ok <= '0; s_wc <= '0; s_wz <= '0;
+        zdn <= '0; cdn <= '0; set_any_ok <= '0;
         for (int k = 0; k < NSET; k++) begin st[k] <= S_FREE; s_sy[k] <= '0; end
     end else begin
         case (rs)
         R_IDLE: if (sd_take) begin
-            s_x0[rd_set] <= sd_x0; s_x1[rd_set] <= sd_x1;
+            s_b0[rd_set] <= sd_x0[9:2]; s_b1[rd_set] <= sd_x1m1[9:2];
             s_sy[rd_set] <= sd_scry[4:0];
-            s_wc[rd_set] <= fbzMode[9]; s_wz[rd_set] <= fbzMode[10] && aux_ok;
             set_any_ok[rd_set] <= 1'b0;
             if (!need_cr && !need_zr) begin
-                st[rd_set] <= S_READY;
+                st[rd_set] <= S_READ;
+                zdn[rd_set] <= 1'b1; cdn[rd_set] <= 1'b1;
                 rd_set <= rd_set + 1'd1;
             end else begin
                 st[rd_set] <= S_READ;
@@ -647,7 +646,8 @@ localparam int TSW = TSB + TTB;                        // 1024 tiles
 logic        stall;                                    // a cache fill is under way
 logic        px_run;                                   // the iterators are issuing a span
 logic [SB-1:0] p0_set;
-logic [9:0]  p0_x, p0_sy;
+logic [9:0]  p0_x, p0_x1m1, p0_sy;
+logic [7:0]  p0_x0b;
 logic signed [31:0] p0_a;
 logic signed [63:0] p0_w, p0_s, p0_t;
 logic        px_start, px_finish;
@@ -664,20 +664,22 @@ typedef struct packed {
 pm_t m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18;
 
 assign px_start = !px_run && st[px_set] == S_READY && !stall;
-assign px_nx = (!stall && px_run && p0_x + 10'd1 == s_x1[p0_set]) ? px_set + 1'd1 : px_set;
+assign px_nx = (!stall && px_run && p0_x == p0_x1m1) ? px_set + 1'd1 : px_set;
 
 always_ff @(posedge clk) begin
     if (reset) begin px_run <= 1'b0; px_set <= '0; end
     else if (!stall) begin
         if (px_start) begin
             px_run <= 1'b1; p0_set <= px_set;
-            p0_x <= s_x0[px_set];
+            p0_x <= {s_b0[px_set], par_q[237:236]};
+            p0_x1m1 <= {s_b1[px_set], par_q[235:234]};
+            p0_x0b <= s_b0[px_set];
             {p0_sy, p0_a, p0_w, p0_s, p0_t} <= par_q[233:0];
         end else if (px_run) begin
             p0_x <= p0_x + 10'd1;
             p0_a <= p0_a + (px_dadx <<< 8); p0_w <= p0_w + px_dwdx;
             p0_s <= p0_s + px_dsdx; p0_t <= p0_t + px_dtdx;
-            if (p0_x + 10'd1 == s_x1[p0_set]) begin px_run <= 1'b0; px_set <= px_set + 1'd1; end
+            if (p0_x == p0_x1m1) begin px_run <= 1'b0; px_set <= px_set + 1'd1; end
         end
     end
 end
@@ -743,9 +745,9 @@ always_ff @(posedge clk) if (!stall) begin
     logic signed [11:0] ds_q, dt_q;
     logic [11:0] abs_ds, abs_dt;
     // q1
-    m1.v <= px_run; m1.last <= px_run && p0_x + 10'd1 == s_x1[p0_set];
+    m1.v <= px_run; m1.last <= px_run && p0_x == p0_x1m1;
     m1.set <= p0_set; m1.x <= p0_x; m1.sy <= p0_sy;
-    m1.o <= EB'(p0_x[9:2] - s_x0[p0_set][9:2]);
+    m1.o <= EB'(p0_x[9:2] - p0_x0b);
     m1.ia <= pclamp8(12'(p0_a >>> 20)); m1.wf <= 16'h0;
     w1 <= p0_w; s1 <= p0_s; t1 <= p0_t;
     // q2
@@ -1247,7 +1249,7 @@ logic [8:0]  ww0, ww1;
 logic [8:0]  w_a, w_next;                              // current word cursor; next word to read
 logic        wc_v;                                     // line buffer & u_ok output valid
 logic        wc_on, wz_on;                             // colour / aux phases remaining
-wire         wr_skip = !set_any_ok[wr_set] || (!s_wc[wr_set] && !s_wz[wr_set]);
+wire         wr_skip = !set_any_ok[wr_set] || (!wr_wc && !wr_wz);
 wire         wr_last = w_a + 9'd1 == ww1;
 wire         w_acc = ws == W_RUN && wc_v && (wc_on ? io_memFbColorWrite_waitRequestn
                                                    : (wz_on && io_memFbAuxWrite_waitRequestn));
@@ -1278,7 +1280,7 @@ always_ff @(posedge clk) begin
         ww0 <= rw0[wr_set]; ww1 <= rw1[wr_set];
         w_a <= rw0[wr_set];
         wc_v <= 1'b0;
-        wc_on <= s_wc[wr_set]; wz_on <= s_wz[wr_set];
+        wc_on <= wr_wc; wz_on <= wr_wz;
         if (!wr_skip) ws <= W_RUN;
         else wr_set <= wr_set + 1'd1;                   // nothing to write (disabled or occluded)
     end
