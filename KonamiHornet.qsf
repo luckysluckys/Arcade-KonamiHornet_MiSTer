@@ -77,9 +77,10 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
 source sys/sys.tcl
 source sys/sys_analog.tcl
 source files.qip
-# Area, not speed, for the clk_sys modules with timing to spare (the SHARC, PPC, icache,
-# sdram and vraster keep SPEED)
+# Area, not speed, for the clk_sys modules with timing to spare (the SHARC, PPC and vraster keep SPEED)
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_board:board|hornet_video:video"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_board:board|hornet_icache:icache"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_sdram:sdram"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_board:board|hornet_rtc:u_rtc"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_board:board|hornet_x76f041:u_x76"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hornet_sndbridge:sndbridge"

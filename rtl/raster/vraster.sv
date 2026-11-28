@@ -294,22 +294,15 @@ function automatic logic [7:0] reg_of(input logic [21:0] a);
     return r;
 endfunction
 
-// Returns 1 if a state register write writes the exact value already held (a no-op that needs no drain)
+// Returns 1 if a hot state register write writes the exact value already held (no-op, no drain)
 function automatic logic reg_same(input logic [7:0] r, input logic [3:0] c, input logic [31:0] d);
     logic        v, eq;
     logic [31:0] cur;
     v = 1'b1; eq = 1'b0; cur = 32'h0;
     case (r)
     8'h41: cur = fbzColorPath;
-    8'h42: cur = fogMode;
     8'h43: cur = alphaMode;
     8'h44: cur = fbzMode;
-    8'h46: cur = clipLR;
-    8'h47: cur = clipTB;
-    8'h4c: cur = zaColor;
-    8'h4d: cur = chromaKey;
-    8'h51: cur = color0;
-    8'h52: cur = color1;
     8'hc0: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = textureMode;
     8'hc1: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = tLOD;
     8'hc3: if (c != 4'h0 && !c[1]) begin v = 1'b0; eq = 1'b1; end else cur = texBaseAddr;
