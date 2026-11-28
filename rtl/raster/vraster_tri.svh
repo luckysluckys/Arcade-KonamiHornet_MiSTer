@@ -475,7 +475,7 @@ function automatic logic [SB-3:0] lb_part(input logic [SB-1:0] k);
 endfunction
 sstate_t     st [NSET];
 logic [9:0]  s_x0 [NSET], s_x1 [NSET];
-logic [8:0]  s_sy [NSET];
+logic [4:0]  s_sy [NSET];
 logic [NSET-1:0] s_wc, s_wz;                           // latched fbzMode[9] / fbzMode[10]&&aux_ok per set
 logic [SB-1:0] rd_set, px_set, wr_set;                 // next set for each stage, in turn
 
@@ -520,12 +520,12 @@ wire [20:0] wr_crw = wrow_q[41:21], wr_zrw = wrow_q[20:0];
 typedef enum logic [0:0] { R_IDLE, R_REQ } rstate_t;
 rstate_t     rs;
 logic        rz_iss, rc_iss;                           // this span's requests are accepted
-logic [SB-1:0] cq [8], zq [8];                         // sets with outstanding colour/depth reads
-logic [3:0]  cq_wp, cq_rp, zq_wp, zq_rp;
-wire  [SB-1:0] zd_set = zq[zq_rp[2:0]];                // the set each port's data is for
-wire  [SB-1:0] cd_set = cq[cq_rp[2:0]];
-wire         cq_full = (cq_wp - cq_rp) == 4'd8;
-wire         zq_full = (zq_wp - zq_rp) == 4'd8;
+logic [SB-1:0] cq [4], zq [4];                         // sets with outstanding colour/depth reads
+logic [2:0]  cq_wp, cq_rp, zq_wp, zq_rp;
+wire  [SB-1:0] zd_set = zq[zq_rp[1:0]];                // the set each port's data is for
+wire  [SB-1:0] cd_set = cq[cq_rp[1:0]];
+wire         cq_full = (cq_wp - cq_rp) == 3'd4;
+wire         zq_full = (zq_wp - zq_rp) == 3'd4;
 logic [8:0]  zd_n, cd_n;                               // the next word, from the span's first
 logic [NSET-1:0] zdn, cdn;                             // a set's depth, colour rows are in
 logic [NSET-1:0] set_any_ok;                           // at least one pixel passed in the set
@@ -541,12 +541,12 @@ always_comb
         rw0[k] = {sw0[k][8:1], 1'b0}; rw1[k] = {sw1[k][8:1], 1'b1};
     end
 
-// Per-scanline RAW hazard check against any span still queued/writing back to DDR3 (S_DONE/S_WRITE)
+// Conservative 5-bit (mod-32) scanline RAW hazard check against any span in S_DONE/S_WRITE
 logic sy_haz;
 always_comb begin
     sy_haz = 1'b0;
     for (int k = 0; k < NSET; k++)
-        if ((st[k] == S_DONE || st[k] == S_WRITE) && s_sy[k] == sd_scry[8:0]) sy_haz = 1'b1;
+        if ((st[k] == S_DONE || st[k] == S_WRITE) && s_sy[k] == sd_scry[4:0]) sy_haz = 1'b1;
 end
 
 wire need_cr = alphaMode[4];                           // colour read needed only for alpha blend
@@ -568,7 +568,7 @@ always_ff @(posedge clk) begin
         case (rs)
         R_IDLE: if (sd_take) begin
             s_x0[rd_set] <= sd_x0; s_x1[rd_set] <= sd_x1;
-            s_sy[rd_set] <= sd_scry[8:0];
+            s_sy[rd_set] <= sd_scry[4:0];
             s_wc[rd_set] <= fbzMode[9]; s_wz[rd_set] <= fbzMode[10] && aux_ok;
             set_any_ok[rd_set] <= 1'b0;
             if (!need_cr && !need_zr) begin
@@ -582,8 +582,8 @@ always_ff @(posedge clk) begin
             end
         end
         R_REQ: begin
-            if (zacc) begin rz_iss <= 1'b1; zq[zq_wp[2:0]] <= rd_set; zq_wp <= zq_wp + 1'd1; end
-            if (cacc) begin rc_iss <= 1'b1; cq[cq_wp[2:0]] <= rd_set; cq_wp <= cq_wp + 1'd1; end
+            if (zacc) begin rz_iss <= 1'b1; zq[zq_wp[1:0]] <= rd_set; zq_wp <= zq_wp + 1'd1; end
+            if (cacc) begin rc_iss <= 1'b1; cq[cq_wp[1:0]] <= rd_set; cq_wp <= cq_wp + 1'd1; end
             if ((rz_iss || zacc) && (rc_iss || cacc)) begin rd_set <= rd_set + 1'd1; rs <= R_IDLE; end
         end
         default: rs <= R_IDLE;
@@ -1221,10 +1221,10 @@ always_comb
 // for: its set's, or the next set's when this clock's beat is its set's last
 wire          cd_last = cd_v && rw0[cd_set] + cd_n + 9'd1 == rw1[cd_set];
 wire          zd_last = zd_v && rw0[zd_set] + zd_n + 9'd1 == rw1[zd_set];
-wire [SB-1:0] cd_nx = cd_last ? cq[3'(cq_rp + 4'd1)] : cd_set;
-wire [SB-1:0] zd_nx = zd_last ? zq[3'(zq_rp + 4'd1)] : zd_set;
-wire          cq_has_nx = cd_last ? (cq_wp != cq_rp + 4'd1) : (cq_wp != cq_rp);
-wire          zq_has_nx = zd_last ? (zq_wp != zq_rp + 4'd1) : (zq_wp != zq_rp);
+wire [SB-1:0] cd_nx = cd_last ? cq[2'(cq_rp + 3'd1)] : cd_set;
+wire [SB-1:0] zd_nx = zd_last ? zq[2'(zq_rp + 3'd1)] : zd_set;
+wire          cq_has_nx = cd_last ? (cq_wp != cq_rp + 3'd1) : (cq_wp != cq_rp);
+wire          zq_has_nx = zd_last ? (zq_wp != zq_rp + 3'd1) : (zq_wp != zq_rp);
 assign io_memFbColorRead_readReady = !(cq_has_nx && wr17 && lb_ram(m17.set) == lb_ram(cd_nx));
 assign io_memFbAuxRead_readReady   = !(zq_has_nx && wr17 && lb_ram(m17.set) == lb_ram(zd_nx));
 
