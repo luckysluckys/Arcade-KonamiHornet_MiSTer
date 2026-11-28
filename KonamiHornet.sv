@@ -74,7 +74,7 @@ localparam CONF_STR = {
 `endif
 	"P1O[10:9],Scanlines,Off,25%,50%,75%;",
 	"P1O[11],Color Boost,Off,On;",
-	"P1O[8],Slowdown indicator,Off,On;",
+	"P1O[13:12],Perf HUD,Off,Dot,Full;",
 	"-;",
 	"DIP;",
 	"C,Cheats;",
@@ -529,34 +529,222 @@ always_ff @(posedge clk_sys) if (vid_ce) begin
 	vid_y_q <= vid_y;
 end
 
-// Slowdown indicator (OSD): 8x8 square in the top-right corner for 30 frames after a missed frame
-// or tilemap overrun: yellow = Voodoo/SHARC, red = PPC, blue = 2D tilemap overrun
-logic       vb_q, vb_dsp_idle;
-logic [1:0] disp_q, ind_idle_s, ind_kind;
-logic [3:0] f_since;                   // frames since the last swap, saturating
-logic [4:0] ind_t;                     // frames the square stays
+// Performance HUD & fixed missed-frame indicator (status[13:12]: 0=Off, 1=Dot, 2=Full)
+// Missed-frame cause is captured on the FIRST missed VBlank (3 clocks after VBlank rise with no swap):
+//   1 = Yellow  (V): Voodoo busy    4 = Orange (D): SHARC DSP busy
+//   2 = Red     (P): PowerPC        3 = Blue   (2): 2D tilemap overrun
+wire       hud_v_act = (v_dbg[13:10] != 4'd0 && v_dbg[13:10] != 4'd7) || !v_dbg[9] || !v_dbg[6] || v_dbg[7];
+wire       hud_t_act = v_dbg[5];
+logic      vb_q, vb_v_act, vb_d_act;
+logic [1:0] disp_q, ind_idle_s, vb_chk;
+logic [2:0] ind_kind;
+logic [3:0] f_since;                   // VBlanks since the last buffer swap, saturating
+logic [4:0] ind_t, hud_win;            // indicator hold timer; 32-frame peak window
+
+// 1-second FPS counter (actual buffer swaps/sec in 2-digit BCD)
+logic [25:0] sec_cnt;
+logic [7:0]  fps_acc, fps_disp;
+
+// Per-frame % (00..99 BCD, 10957 clk_sys clocks ~ 1% of 24kHz frame) + 32-frame peak hold
+logic [13:0] pre_v, pre_t, pre_d, pre_a;
+logic [7:0]  cur_v, cur_t, cur_d, cur_a;
+logic [7:0]  pk_v,  pk_t,  pk_d,  pk_a;
+logic [7:0]  dsp_v, dsp_t, dsp_d, dsp_a;
+
+function automatic [7:0] bcd_inc99(input [7:0] v);
+	if (v == 8'h99)      bcd_inc99 = 8'h99;
+	else if (v[3:0] == 4'd9) bcd_inc99 = {v[7:4] + 4'd1, 4'd0};
+	else                 bcd_inc99 = {v[7:4], v[3:0] + 4'd1};
+endfunction
+
+wire hud_swap = (v_displayed != disp_q);
+wire hud_vb_r = (vblank && !vb_q);
+wire hud_d_act = !ind_idle_s[1];
+
 always_ff @(posedge clk_sys) begin
 	ind_idle_s <= {ind_idle_s[0], dsp_idle};
 	vb_q <= vblank;
 	disp_q <= v_displayed;
-	if (vblank && !vb_q) begin
-		vb_dsp_idle <= ind_idle_s[1];
-		if (f_since != 4'hF) f_since <= f_since + 1'd1;
-		if (ind_t != 0) ind_t <= ind_t - 1'd1;
+
+	// 1-second FPS accumulator
+	if (sec_cnt == 26'd63_999_999) begin
+		sec_cnt  <= 26'd0;
+		fps_disp <= hud_swap ? bcd_inc99(fps_acc) : fps_acc;
+		fps_acc  <= 8'h00;
+	end else begin
+		sec_cnt <= sec_cnt + 26'd1;
+		if (hud_swap) fps_acc <= bcd_inc99(fps_acc);
 	end
-	if (v_displayed != disp_q) begin
+
+	// Missed-frame detector: sample Voodoo/SHARC at VBlank rise, trigger if no swap within 3 clocks
+	if (hud_vb_r) begin
+		vb_v_act <= hud_v_act;
+		vb_d_act <= hud_d_act;
+		vb_chk   <= 2'd3;
+		if (f_since != 4'hF) f_since <= f_since + 1'd1;
+		if (ind_t != 5'd0) ind_t <= ind_t - 1'd1;
+	end
+	if (hud_swap) begin
 		f_since <= 4'd0;
-		if (f_since >= 4'd2 && f_since != 4'hF) begin
+		vb_chk  <= 2'd0;
+	end else if (vb_chk != 2'd0) begin
+		vb_chk <= vb_chk - 1'd1;
+		if (vb_chk == 2'd1 && f_since >= 4'd1 && f_since <= 4'd4) begin
 			ind_t    <= 5'd30;
-			ind_kind <= vb_dsp_idle ? 2'd2 : 2'd1;
+			ind_kind <= vb_v_act ? 3'd1 : (vb_d_act ? 3'd4 : 3'd2);
 		end
 	end
 	if (vid_overrun) begin
 		ind_t    <= 5'd30;
-		ind_kind <= 2'd3;
+		ind_kind <= 3'd3;
+	end
+
+	// Per-frame % meters + 32-frame peak latch (updates every ~0.55s)
+	if (hud_vb_r) begin
+		pre_v <= 14'd0; pre_t <= 14'd0; pre_d <= 14'd0; pre_a <= 14'd0;
+		cur_v <= 8'h00; cur_t <= 8'h00; cur_d <= 8'h00; cur_a <= 8'h00;
+		if (hud_win == 5'd31) begin
+			hud_win <= 5'd0;
+			dsp_v <= (cur_v > pk_v) ? cur_v : pk_v;
+			dsp_t <= (cur_t > pk_t) ? cur_t : pk_t;
+			dsp_d <= (cur_d > pk_d) ? cur_d : pk_d;
+			dsp_a <= (cur_a > pk_a) ? cur_a : pk_a;
+			pk_v <= 8'h00; pk_t <= 8'h00; pk_d <= 8'h00; pk_a <= 8'h00;
+		end else begin
+			hud_win <= hud_win + 5'd1;
+			if (cur_v > pk_v) pk_v <= cur_v;
+			if (cur_t > pk_t) pk_t <= cur_t;
+			if (cur_d > pk_d) pk_d <= cur_d;
+			if (cur_a > pk_a) pk_a <= cur_a;
+		end
+	end else begin
+		if (hud_v_act) begin
+			if (pre_v == 14'd10956) begin pre_v <= 14'd0; cur_v <= bcd_inc99(cur_v); end
+			else pre_v <= pre_v + 14'd1;
+		end
+		if (hud_t_act) begin
+			if (pre_t == 14'd10956) begin pre_t <= 14'd0; cur_t <= bcd_inc99(cur_t); end
+			else pre_t <= pre_t + 14'd1;
+		end
+		if (hud_d_act) begin
+			if (pre_d == 14'd10956) begin pre_d <= 14'd0; cur_d <= bcd_inc99(cur_d); end
+			else pre_d <= pre_d + 14'd1;
+		end
+		if (a_req) begin
+			if (pre_a == 14'd10956) begin pre_a <= 14'd0; cur_a <= bcd_inc99(cur_a); end
+			else pre_a <= pre_a + 14'd1;
+		end
 	end
 end
-wire ind_on = status[8] && ind_t != 0 && vid_x_q >= 10'd504 && vid_x_q < 10'd512 && vid_y_q < 10'd8;
+
+// 3x5 bitmap font (15 bits, row 0 top [14:12] .. row 4 bottom [2:0]), rendered at 2x scale (6x10)
+function automatic [14:0] hud_glyph(input [4:0] code);
+	case (code)
+		5'd0:  hud_glyph = 15'b111_101_101_101_111; // 0
+		5'd1:  hud_glyph = 15'b010_110_010_010_111; // 1
+		5'd2:  hud_glyph = 15'b111_001_111_100_111; // 2
+		5'd3:  hud_glyph = 15'b111_001_111_001_111; // 3
+		5'd4:  hud_glyph = 15'b101_101_111_001_001; // 4
+		5'd5:  hud_glyph = 15'b111_100_111_001_111; // 5
+		5'd6:  hud_glyph = 15'b111_100_111_101_111; // 6
+		5'd7:  hud_glyph = 15'b111_001_001_001_001; // 7
+		5'd8:  hud_glyph = 15'b111_101_111_101_111; // 8
+		5'd9:  hud_glyph = 15'b111_101_111_001_111; // 9
+		5'd10: hud_glyph = 15'b111_100_110_100_100; // F
+		5'd11: hud_glyph = 15'b101_101_101_101_010; // V
+		5'd12: hud_glyph = 15'b111_010_010_010_010; // T
+		5'd13: hud_glyph = 15'b110_101_101_101_110; // D
+		5'd14: hud_glyph = 15'b010_101_111_101_101; // A
+		5'd15: hud_glyph = 15'b111_101_111_100_100; // P
+		5'd16: hud_glyph = 15'b000_000_111_000_000; // -
+		default: hud_glyph = 15'b000_000_000_000_000;
+	endcase
+endfunction
+
+wire [1:0] hud_mode = status[13:12];
+// Top-left placement (x=6..182, y=6..20) stays fully visible in both 24kHz and 15kHz!
+wire       dot_on  = (hud_mode == 2'd1) && (ind_t != 5'd0) &&
+                     vid_x_q >= 10'd8 && vid_x_q < 10'd16 && vid_y_q >= 10'd8 && vid_y_q < 10'd16;
+wire       hud_box = (hud_mode == 2'd2) &&
+                     vid_x_q >= 10'd6 && vid_x_q < 10'd182 && vid_y_q >= 10'd6 && vid_y_q < 10'd20;
+wire       hud_txt = (hud_mode == 2'd2) &&
+                     vid_x_q >= 10'd8 && vid_x_q < 10'd176 && vid_y_q >= 10'd8 && vid_y_q < 10'd18;
+wire [9:0] hud_rx  = vid_x_q - 10'd8;
+wire [9:0] hud_ry  = vid_y_q - 10'd8;
+wire [4:0] hud_cx  = hud_rx[7:3];      // character column 0..20
+wire [1:0] hud_px  = hud_rx[2:1];      // glyph column 0..2 (3 = 2px space)
+wire [2:0] hud_py  = hud_ry[3:1];      // glyph row 0..4
+
+logic [4:0] hud_ch;
+logic [7:0] hud_cr, hud_cg, hud_cb;
+always_comb begin
+	hud_ch = 5'd17;
+	hud_cr = 8'hFF; hud_cg = 8'hFF; hud_cb = 8'hFF;
+	case (hud_cx)
+		5'd0:  hud_ch = 5'd10;                 // F
+		5'd1:  hud_ch = {1'b0, fps_disp[7:4]};
+		5'd2:  hud_ch = {1'b0, fps_disp[3:0]};
+		5'd4:  hud_ch = 5'd11;                 // V (Voodoo %)
+		5'd5:  hud_ch = {1'b0, dsp_v[7:4]};
+		5'd6:  hud_ch = {1'b0, dsp_v[3:0]};
+		5'd8:  hud_ch = 5'd12;                 // T (Tex fill stall %)
+		5'd9:  hud_ch = {1'b0, dsp_t[7:4]};
+		5'd10: hud_ch = {1'b0, dsp_t[3:0]};
+		5'd12: hud_ch = 5'd13;                 // D (SHARC DSP %)
+		5'd13: hud_ch = {1'b0, dsp_d[7:4]};
+		5'd14: hud_ch = {1'b0, dsp_d[3:0]};
+		5'd16: hud_ch = 5'd14;                 // A (PPC Port A SDRAM wait %)
+		5'd17: hud_ch = {1'b0, dsp_a[7:4]};
+		5'd18: hud_ch = {1'b0, dsp_a[3:0]};
+		5'd20: begin                           // Missed-frame cause badge
+			if (ind_t == 5'd0)       hud_ch = 5'd16; // -
+			else case (ind_kind)
+				3'd1:    hud_ch = 5'd11; // V (Voodoo)
+				3'd2:    hud_ch = 5'd15; // P (PowerPC)
+				3'd3:    hud_ch = 5'd2;  // 2 (2D overrun)
+				3'd4:    hud_ch = 5'd13; // D (SHARC DSP)
+				default: hud_ch = 5'd16;
+			endcase
+		end
+		default: hud_ch = 5'd17;
+	endcase
+	// Colour coding per field
+	if (hud_cx <= 5'd2) begin
+		if (fps_disp >= 8'h55)      begin hud_cr = 8'h80; hud_cg = 8'hFF; hud_cb = 8'h80; end // green >=55
+		else if (fps_disp >= 8'h40) begin hud_cr = 8'hFF; hud_cg = 8'hFF; hud_cb = 8'h40; end // yellow 40-54
+		else                        begin hud_cr = 8'hFF; hud_cg = 8'h40; hud_cb = 8'h40; end // red <40
+	end else if (hud_cx <= 5'd6) begin
+		hud_cr = 8'hFF; hud_cg = 8'hFF; hud_cb = 8'h40; // V: yellow
+	end else if (hud_cx <= 5'd10) begin
+		hud_cr = 8'h50; hud_cg = 8'hFF; hud_cb = 8'hFF; // T: cyan
+	end else if (hud_cx <= 5'd14) begin
+		hud_cr = 8'hFF; hud_cg = 8'hA0; hud_cb = 8'h30; // D: orange
+	end else if (hud_cx <= 5'd18) begin
+		hud_cr = 8'hFF; hud_cg = 8'h70; hud_cb = 8'hFF; // A: magenta
+	end else begin
+		if (ind_t == 5'd0)          begin hud_cr = 8'h40; hud_cg = 8'hFF; hud_cb = 8'h40; end // -: green
+		else case (ind_kind)
+			3'd1:    begin hud_cr = 8'hFF; hud_cg = 8'hFF; hud_cb = 8'h00; end // V: yellow
+			3'd2:    begin hud_cr = 8'hFF; hud_cg = 8'h28; hud_cb = 8'h28; end // P: red
+			3'd3:    begin hud_cr = 8'h00; hud_cg = 8'hB0; hud_cb = 8'hFF; end // 2: blue
+			3'd4:    begin hud_cr = 8'hFF; hud_cg = 8'h88; hud_cb = 8'h00; end // D: orange
+			default: begin hud_cr = 8'h40; hud_cg = 8'hFF; hud_cb = 8'h40; end
+		endcase
+	end
+end
+
+wire [14:0] hud_g = hud_glyph(hud_ch);
+logic [2:0] hud_row;
+always_comb case (hud_py)
+	3'd0: hud_row = hud_g[14:12];
+	3'd1: hud_row = hud_g[11:9];
+	3'd2: hud_row = hud_g[8:6];
+	3'd3: hud_row = hud_g[5:3];
+	3'd4: hud_row = hud_g[2:0];
+	default: hud_row = 3'b000;
+endcase
+wire hud_pbit = (hud_px == 2'd0) ? hud_row[2] : (hud_px == 2'd1) ? hud_row[1] : (hud_px == 2'd2) ? hud_row[0] : 1'b0;
+wire hud_pix  = hud_txt && hud_pbit;
 
 function automatic [7:0] vid_fx(input [7:0] c, input [1:0] sl_m, input odd, input boost);
 	logic [8:0] b;
@@ -576,13 +764,13 @@ wire [7:0] fx_r = vid_fx(gam_r, status[10:9], vid_y_q[0], status[11]);
 wire [7:0] fx_g = vid_fx(gam_g, status[10:9], vid_y_q[0], status[11]);
 wire [7:0] fx_b = vid_fx(gam_b, status[10:9], vid_y_q[0], status[11]);
 
-wire [7:0] ind_r = (ind_kind == 2'd3) ? 8'h00 : 8'hFF;
-wire [7:0] ind_g = (ind_kind == 2'd1) ? 8'hFF : (ind_kind == 2'd3) ? 8'hA0 : 8'h20;
-wire [7:0] ind_b = (ind_kind == 2'd3) ? 8'hFF : (ind_kind == 2'd2) ? 8'h20 : 8'h00;
+wire [7:0] dot_r = (ind_kind == 3'd3) ? 8'h00 : 8'hFF;
+wire [7:0] dot_g = (ind_kind == 3'd1) ? 8'hFF : (ind_kind == 3'd3) ? 8'hB0 : (ind_kind == 3'd4) ? 8'h88 : 8'h28;
+wire [7:0] dot_b = (ind_kind == 3'd3) ? 8'hFF : (ind_kind == 3'd2) ? 8'h28 : 8'h00;
 
-assign VGA_R  = ind_on ? ind_r : fx_r;
-assign VGA_G  = ind_on ? ind_g : fx_g;
-assign VGA_B  = ind_on ? ind_b : fx_b;
+assign VGA_R = dot_on ? dot_r : hud_pix ? hud_cr : hud_box ? {2'b00, fx_r[7:2]} : fx_r;
+assign VGA_G = dot_on ? dot_g : hud_pix ? hud_cg : hud_box ? {2'b00, fx_g[7:2]} : fx_g;
+assign VGA_B = dot_on ? dot_b : hud_pix ? hud_cb : hud_box ? {2'b00, fx_b[7:2]} : fx_b;
 
 // the sound board on the HPS (MiSTer_ArcadeSoundServer) as master 7: the PPC's K056800 and SNDRES writes out,
 // the server's replies in (hornet_sndbridge has the shared block's layout)
