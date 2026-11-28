@@ -517,38 +517,38 @@ assign ev_dev_addr = dv_addr;
 assign ev_dev_data = dv_we ? dv_wdata : d_rdata;
 assign ev_dev_we = dv_we;
 
-// 1 KB (256-word) 0-wait MLAB L1 Data Cache for PPC Port A reads (write-through, byte-enabled, 0 M10K)
-logic [255:0] dc_v;
-logic [14:0]  dc_tag_q;
+// 256 B (64-word, native 64-deep MLABs, 0 external muxes, 0 M10K) 0-wait L1 Data Cache for PPC Port A reads
+logic [63:0]  dc_v;
+logic [16:0]  dc_tag_q;
 logic [31:0]  dc_q;
 logic         a_we_r;
 logic [22:0]  a_addr_r;
 logic [3:0]   a_be_r;
 logic [31:0]  a_wdata_r;
 
-wire  [7:0]   dc_ridx   = d_pa[7:0];
-wire  [14:0]  dc_rtag   = d_pa[22:8];
+wire  [5:0]   dc_ridx   = d_pa[5:0];
+wire  [16:0]  dc_rtag   = d_pa[22:6];
 wire          dc_fill   = a_ack && a_busy && a_own_d && !a_we_r;
 wire          dc_wr     = d_req && d_we && d_pa[23];
 wire          dc_hit    = d_req && !d_we && d_pa[23] && dc_v[dc_ridx] && (dc_tag_q == dc_rtag);
 wire          dc_wh     = dc_wr && dc_v[dc_ridx] && (dc_tag_q == dc_rtag);
-wire  [7:0]   dc_widx   = dc_fill ? a_addr_r[7:0] : dc_ridx;
-wire  [14:0]  dc_wtag   = dc_fill ? a_addr_r[22:8] : dc_rtag;
+wire  [5:0]   dc_widx   = dc_fill ? a_addr_r[5:0] : dc_ridx;
+wire  [16:0]  dc_wtag   = dc_fill ? a_addr_r[22:6] : dc_rtag;
 wire          dc_tag_we = dc_fill || (dc_wr && d_be == 4'hF);
 wire  [3:0]   dc_bwe    = dc_fill ? 4'hF : (dc_wr && (dc_wh || d_be == 4'hF)) ? d_be : 4'h0;
 wire  [31:0]  dc_wd     = dc_fill ? a_rdata : d_wdata;
 
-sharc2_lutram #(.AW(8), .DW(15)) u_dc_tag (.clk, .we(dc_tag_we), .wa(dc_widx), .wd(dc_wtag), .ra(dc_ridx), .rd(dc_tag_q));
+sharc2_lutram #(.AW(6), .DW(17)) u_dc_tag (.clk, .we(dc_tag_we), .wa(dc_widx), .wd(dc_wtag), .ra(dc_ridx), .rd(dc_tag_q));
 genvar gdc;
 generate for (gdc = 0; gdc < 4; gdc++) begin : g_dcache
-    sharc2_lutram #(.AW(8), .DW(8)) u_dc_b (.clk, .we(dc_bwe[gdc]), .wa(dc_widx), .wd(dc_wd[8*gdc +: 8]), .ra(dc_ridx), .rd(dc_q[8*gdc +: 8]));
+    sharc2_lutram #(.AW(6), .DW(8)) u_dc_b (.clk, .we(dc_bwe[gdc]), .wa(dc_widx), .wd(dc_wd[8*gdc +: 8]), .ra(dc_ridx), .rd(dc_q[8*gdc +: 8]));
 end endgenerate
 
 always_ff @(posedge clk) begin
     if (reset || !run) dc_v <= '0;
     else begin
         if (dc_tag_we) dc_v[dc_widx] <= 1'b1;
-        if (ch_st)     dc_v[ch_pa[7:0]] <= 1'b0;
+        if (ch_st)     dc_v[ch_pa[5:0]] <= 1'b0;
     end
 end
 

@@ -169,14 +169,14 @@ logic [31:0] w_d;
 logic [3:0]  w_be;
 logic        b_wack;                    // port B's write is done
 
-// port A's writes, acknowledged when queued (port A's cache, below), written in order (32-entry MLAB)
-logic [4:0]  wq_r, wq_w;
-logic [5:0]  wq_n;
+// port A's writes, acknowledged when queued (port A's cache, below), written in order (16-entry MLAB)
+logic [3:0]  wq_r, wq_w;
+logic [4:0]  wq_n;
 logic        wq_push;
-logic [31:0] wq_v;
-logic [5:0]  wq_tag [32];               // line low bits a_addr[8:3] for non-blocking read misses
+logic [15:0] wq_v;
+logic [5:0]  wq_tag [16];               // line low bits a_addr[8:3] for non-blocking read misses
 wire  [58:0] wq_head;
-sharc2_lutram #(.AW(5), .DW(59)) u_wq (
+sharc2_lutram #(.AW(4), .DW(59)) u_wq (
     .clk, .we(wq_push), .wa(wq_w), .wd({a_addr, a_be, a_wdata}), .ra(wq_r), .rd(wq_head)
 );
 wire  [22:0] wh_a  = wq_head[58:36];    // the head's address
@@ -188,10 +188,10 @@ wire  b_wnew = br_req && br_we && !b_ack && !b_wack;
 // port B's write first: the SHARC has one access out at a time, while the PPC can keep its queue
 // full in a store loop and would hold the SHARC's write off indefinitely (it did, in the boot)
 wire  b_take_wr = ws == W_IDLE && b_wnew;
-wire  a_take_wr = ws == W_IDLE && wq_n != 6'd0 && !b_wnew;
+wire  a_take_wr = ws == W_IDLE && wq_n != 5'd0 && !b_wnew;
 wire  w_busy = ws == W_HI || ws == W_LO || ws == W_END;
 wire  [21:0] w_line = w_hw[25:4];       // byte bits 26:5
-wire  a_drained = wq_n == 6'd0 && !(w_busy && !w_b);
+wire  a_drained = wq_n == 5'd0 && !(w_busy && !w_b);
 // a read miss only waits on queued writes that can fall in the same line (work RAM or char RAM)
 wire  a_wr_region = (a_addr[22:20] == 3'd0) || (a_addr[22:20] == 3'd4);
 logic a_wconf;
@@ -199,16 +199,16 @@ always_comb begin
     a_wconf = 1'b0;
     if (a_wr_region) begin
         if (w_busy && !w_b && w_line[5:0] == a_addr[8:3]) a_wconf = 1'b1;
-        for (int i = 0; i < 32; i++)
+        for (int i = 0; i < 16; i++)
             if (wq_v[i] && wq_tag[i] == a_addr[8:3]) a_wconf = 1'b1;
     end
 end
 
 always_ff @(posedge clk) begin
-    if (a_take_wr) begin wq_r <= wq_r + 5'd1; wq_v[wq_r] <= 1'b0; end
-    if (wq_push)   begin wq_w <= wq_w + 5'd1; wq_v[wq_w] <= 1'b1; wq_tag[wq_w] <= a_addr[8:3]; end
-    wq_n <= wq_n + 6'(wq_push) - 6'(a_take_wr);
-    if (reset) begin wq_r <= 5'd0; wq_w <= 5'd0; wq_n <= 6'd0; wq_v <= 32'h0000_0000; end
+    if (a_take_wr) begin wq_r <= wq_r + 4'd1; wq_v[wq_r] <= 1'b0; end
+    if (wq_push)   begin wq_w <= wq_w + 4'd1; wq_v[wq_w] <= 1'b1; wq_tag[wq_w] <= a_addr[8:3]; end
+    wq_n <= wq_n + 5'(wq_push) - 5'(a_take_wr);
+    if (reset) begin wq_r <= 4'd0; wq_w <= 4'd0; wq_n <= 5'd0; wq_v <= 16'h0000; end
 end
 
 always_ff @(posedge clk) begin
@@ -333,7 +333,7 @@ wire          a_hit = av_q && at_q == a_addr[22:10] && !a_dbg[0];
 // during a fill, the half already written of the line filled
 wire          a_fhit = !a_dbg[0] && a_fh && a_addr[22:3] == fl_line[19:0] && a_addr[2] == fl_half;
 wire          a_rhit = a_look && !a_we && (a_fill ? a_fhit : a_hit);
-wire          a_wgo = a_look && a_we && !a_fill && (wq_n != 6'd32 || a_take_wr);
+wire          a_wgo = a_look && a_we && !a_fill && (wq_n != 5'd16 || a_take_wr);
 wire          a_upd = a_wgo && a_hit;
 wire          a_fdv = fl_dv && fl_a;
 assign wq_push = a_wgo;
