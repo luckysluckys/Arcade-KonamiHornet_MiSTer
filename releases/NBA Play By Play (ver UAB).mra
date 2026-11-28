@@ -390,8 +390,8 @@
     <!-- the M48T58 saved and restored (KonamiHornet.sv, ioctl index 4) -->
     <nvram index="4" size="8192"/>
 
-    <!-- MAME's defaults (0x7B) but Monitor Type 15KHz (0x7A): JAMMA, 2 Player, Skip Post On -->
-    <switches default="7A">
+    <!-- MAME's defaults (0x7B): JAMMA, 2 Player, Skip Post On, Monitor Type 24KHz -->
+    <switches default="7B">
         <dip name="Skip Post" bits="7" ids="On,Off"/>
         <dip name="Screen Flip (H)" bits="6" ids="On,Off"/>
         <dip name="Screen Flip (V)" bits="5" ids="On,Off"/>

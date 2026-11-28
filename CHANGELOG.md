@@ -5,6 +5,39 @@
 
 ---
 
+## v0.6.0-nbapbp (2026-11-28)
+
+### PPC Turbo: Εξάλειψη Slowdowns μετά από Καλάθι στα 24KHz + Προεπιλογή 24KHz στο MRA
+Το On-Screen Performance HUD της `v0.5.1-nbapbp` στο πραγματικό MiSTer έδωσε την οριστική διάγνωση: στις πρώτες 1–2 πάσες μετά από καλάθι στα 24KHz το HUD έδειξε **`F28-30  V67  T30  D90  A60  P`** — αποδεικνύοντας με 100% βεβαιότητα ότι το bottleneck δεν ήταν ο Voodoo (`V67`), αλλά ο **PowerPC (`P`)**, ο οποίος ξόδευε **`60–65%`** του frame (`A60–A65`) περιμένοντας το SDRAM Port A. Η **`v0.6.0-nbapbp`** επιταχύνει δραστικά τον PowerPC με **0 επιπλέον M10K** και επιβεβαιώθηκε ήδη στο πραγματικό MiSTer ότι εξαλείφει τα slowdowns!
+
+- **1-Cycle Pipelined `256 B` MLAB L1 Data Cache για PowerPC Port A** (`rtl/board/hornet_board.sv`):
+  - 64-word direct-mapped L1 Data Cache υλοποιημένη με 1 ενιαίο `sharc2_lutram #(.AW(6), .DW(32))` data MLAB + 1 `sharc2_lutram #(.AW(6), .DW(17))` tag MLAB + 64-bit valid vector (`dc_v`), **0 M10K**.
+  - Καταχωρημένη έξοδος hit (`dc_hit_q`, `dc_rdata_q`) και read-miss staging στο `ad_pend`, που αποκόπτει πλήρως το combinational MLAB path από τον `ppc403` και τον `hornet_sdram` (**`5,3×` μείωση του `clk_sys` TNS** από `-89.131` σε `-16.815` vs 0-wait έκδοση).
+  - Full-word stores (`d_be == 4'hF`) ενημερώνουν την cache, partial byte/halfword stores και cheat writes (`ch_st`) ακυρώνουν το αντίστοιχο entry, ενώ `!run || reset` καθαρίζει πλήρως το `dc_v`.
+- **Προτεραιότητα PowerPC (Port A) έναντι SHARC (Port B) στο SDRAM Fill Engine** (`rtl/mister/hornet_sdram.sv`):
+  - Αλλαγή της σειράς προτεραιότητας σε **`go_c > go_a > go_b`** (0 επιπλέον LABs), εξασφαλίζοντας ότι ο PowerPC δεν περιμένει πίσω από τις μαζικές αναγνώσεις texture/geometry του SHARC.
+- **Συμπύκνωση On-Screen Performance HUD** (`KonamiHornet.sv`):
+  - Εξοικονόμηση ~8 LABs με συμπύκνωση του `Perf HUD → Full` σε **`Fxx Vxx Dxx Axx [badge]`** (διατηρούνται FPS, Voodoo %, SHARC %, PPC Port A % και χρωματιστή αιτία χαμένου frame `V`/`D`/`P`/`2`/`-`).
+- **Προεπιλογή `Monitor Type = 24KHz` στο MRA** (`releases/NBA Play By Play (ver UAB).mra`):
+  - Αλλαγή του `<switches default="7A">` σε **`default="7B"`**, ώστε το *NBA Play By Play* να ξεκινάει εξ ορισμού σε **24KHz (`512×384`)**.
+
+### Επαλήθευση Verilator (`+sdram +ddr3 +ddrlat=20 +ddrbusy=15`)
+- **3D Gameplay (`nbapbp-board2500`, 2 frames):**
+  - **PowerPC Port A wait (`a_req`):** **`64,1%` → `52,1%`** (`702.206 → 570.501` clocks, **`-131.705` clocks/frame!**).
+  - **Data Port A wait:** **`353.230 → 233.543` clocks** (**`-33,9%`**).
+  - **SDRAM fill clocks:** **`424.681 → 388.733` clocks** (**`-35.948` clocks**).
+  - **Ολοκλήρωση PowerPC ανά frame (`ppc_done_line`):** γραμμή **`370 → 356 / 422`** (`-14` γραμμές νωρίτερα).
+  - **Voodoo busy:** `813.649` clocks, `room-wait = 0`, `0 / 196.608` pixel diffs στο frame 1, `0` σφάλματα NVRAM/SDRAM.
+- **Title Screen (`nbapbp-board1800`, 2 frames):** `0 / 196.608` pixel diffs και στα 2 frames.
+
+### Cloud FPGA Build Results (Quartus Prime Lite 17.0.2 — Run `46187510261`, 33m19s)
+- **Έτοιμο bitstream:** `KonamiHornet_20261128.rbf` (4.675.260 bytes)
+- **Logic utilization (ALMs):** **`41,466 / 41,910` (`99%`**, 444 ελεύθερα ALMs), **Total registers:** `39,966`
+- **Total RAM Blocks (M10K):** `553 / 553` (`100%`, 83% bits), **DSP Blocks:** `103 / 112` (`92%`)
+- **Timing (TimeQuest STA):** `clk_dsp +0.952 ns`, `h2f_user0_clk +2.518 ns`, `sdram_clk_pin +3.746 ns`, Hold/Recovery/Removal/MPW 100% θετικά (`0.000 TNS`), `pll_hdmi -0.547 ns` (`-1.890 TNS`), `clk_sys -1.319 ns` (`-16.815 TNS`, **`5,3×` μείωση TNS** vs 0-wait L1-D).
+
+---
+
 ## v0.5.1-nbapbp (2026-11-28)
 
 ### On-Screen Performance HUD (`Perf HUD: Off / Dot / Full`) & Διόρθωση Αιτίας Χαμένου Frame
